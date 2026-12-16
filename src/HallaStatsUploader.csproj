@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>HallaStatsUploader</AssemblyName>
+    <RootNamespace>HallaStatsUploader</RootNamespace>
+    <Version>0.1.0</Version>
+    <Product>HallaStats Uploader</Product>
+    <Description>Uploads new Brawlhalla replay files to HallaStats. Reads the replay folder only; never touches the game.</Description>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <Authors>GLouco</Authors>
+    <Copyright>Copyright (c) 2026 GLouco. MIT License.</Copyright>
+    <RepositoryUrl>https://github.com/GLouco/hallastats-uploader</RepositoryUrl>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="app.ico" LogicalName="app.ico" />
+  </ItemGroup>
+</Project>

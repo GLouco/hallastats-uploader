@@ -1,0 +1,48 @@
+using System.Text.Json;
+
+namespace HallaStatsUploader;
+
+static class Program
+{
+    [STAThread]
+    static int Main(string[] args)
+    {
+        // --selftest <seconds>: no UI. Runs the watcher + uploader with the saved config for that long, then writes
+        // selftest.json next to the config and exits (exit code 0 = at least one upload or duplicate handled, 2 = none).
+        var st = Array.IndexOf(args, "--selftest");
+        if (st >= 0) return SelfTest(args.Length > st + 1 && int.TryParse(args[st + 1], out var s) ? s : 20);
+
+        if (args.Contains("--settings-only")) // debug: just the settings window, no tray / watcher
+        {
+            ApplicationConfiguration.Initialize();
+            var c = Config.Load();
+            Application.Run(new SettingsForm(c, new Api(() => c)));
+            return 0;
+        }
+
+        using var single = new Mutex(true, @"Local\HallaStatsUploader.Single", out var first);
+        if (!first) return 0; // already running in the tray
+        ApplicationConfiguration.Initialize();
+        Application.Run(new TrayApp(minimized: args.Contains("--minimized")));
+        return 0;
+    }
+
+    static int SelfTest(int seconds)
+    {
+        var cfg = Config.Load();
+        var state = State.Load();
+        using var engine = new Engine(() => cfg, state);
+        var uploads = new List<string>();
+        engine.Uploaded += (name, link) => uploads.Add($"{name} -> {link}");
+        engine.Start();
+        Thread.Sleep(TimeSpan.FromSeconds(seconds));
+        var result = new
+        {
+            seconds, status = engine.Status.ToString(), statusText = engine.StatusText, lastError = engine.LastError,
+            uploadsThisRun = uploads, knownHashes = state.Uploaded.Count, baseline = state.Baseline.Count, pending = engine.PendingCount,
+        };
+        File.WriteAllText(Path.Combine(Config.Home, "selftest.json"), JsonSerializer.Serialize(result, Config.Json));
+        Log.Write($"selftest done: {uploads.Count} uploads, status {engine.Status}");
+        return uploads.Count > 0 || state.Uploaded.Count > 0 ? 0 : 2;
+    }
+}

@@ -1,0 +1,127 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace HallaStatsUploader;
+
+/// <summary>Settings + local state in %APPDATA%\HallaStatsUploader (override with HALLASTATS_UPLOADER_HOME for tests).</summary>
+public sealed class Config
+{
+    public const string DefaultSite = "https://hallastats.app";
+
+    public string Token { get; set; } = "";
+    public string ReplayFolder { get; set; } = DefaultReplayFolder();
+    public string SiteUrl { get; set; } = DefaultSite;
+    public bool Paused { get; set; }
+    public bool StartWithWindows { get; set; }
+    public bool Notifications { get; set; } = true;
+    /// <summary>True once the files that were already in the folder have been recorded (they're never auto-uploaded).</summary>
+    public bool BaselineDone { get; set; }
+
+    /// <summary>Where Brawlhalla writes replays: %USERPROFILE%\BrawlhallaReplays on a normal install. A few other spots
+    /// (Documents / OneDrive-redirected folders) are checked too; the first that exists wins. Settings has a folder picker
+    /// for anything else.</summary>
+    public static string DefaultReplayFolder() => ReplayFolderCandidates().FirstOrDefault(Directory.Exists) ?? ReplayFolderCandidates().First();
+
+    public static IEnumerable<string> ReplayFolderCandidates()
+    {
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        yield return Path.Combine(home, "BrawlhallaReplays");
+        var docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        if (!string.IsNullOrEmpty(docs)) yield return Path.Combine(docs, "BrawlhallaReplays");
+        var oneDrive = Environment.GetEnvironmentVariable("OneDrive");
+        if (!string.IsNullOrEmpty(oneDrive)) yield return Path.Combine(oneDrive, "BrawlhallaReplays");
+    }
+
+    public static string Home
+    {
+        get
+        {
+            var o = Environment.GetEnvironmentVariable("HALLASTATS_UPLOADER_HOME");
+            var dir = string.IsNullOrWhiteSpace(o)
+                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "HallaStatsUploader")
+                : o;
+            Directory.CreateDirectory(dir);
+            return dir;
+        }
+    }
+
+    static string FilePath => Path.Combine(Home, "config.json");
+    internal static readonly JsonSerializerOptions Json = new() { WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.Never };
+
+    public static Config Load()
+    {
+        try
+        {
+            if (File.Exists(FilePath))
+            {
+                var c = JsonSerializer.Deserialize<Config>(File.ReadAllText(FilePath), Json) ?? new Config();
+                if (string.IsNullOrWhiteSpace(c.ReplayFolder)) c.ReplayFolder = DefaultReplayFolder();
+                return c;
+            }
+        }
+        catch (Exception e) { Log.Write($"config unreadable, using defaults: {e.Message}"); }
+        return new Config();
+    }
+
+    public void Save() => AtomicFile.Write(FilePath, JsonSerializer.Serialize(this, Json));
+
+    public string Site => (string.IsNullOrWhiteSpace(SiteUrl) ? DefaultSite : SiteUrl).TrimEnd('/');
+}
+
+/// <summary>uploaded-hashes.json: SHA-256 of every file uploaded (or found already on the site), plus the baseline
+/// (path|size|mtime of files that were there before setup), so a restart never uploads anything twice.</summary>
+public sealed class State
+{
+    public HashSet<string> Uploaded { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> Baseline { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public int UploadedCount { get; set; }
+    public DateTime? LastUploadUtc { get; set; }
+
+    static string FilePath => Path.Combine(Config.Home, "uploaded-hashes.json");
+    static readonly object Gate = new();
+
+    public static State Load()
+    {
+        try
+        {
+            if (File.Exists(FilePath)) return JsonSerializer.Deserialize<State>(File.ReadAllText(FilePath), Config.Json) ?? new State();
+        }
+        catch (Exception e) { Log.Write($"state unreadable, starting empty: {e.Message}"); }
+        return new State();
+    }
+
+    public void Save()
+    {
+        lock (Gate) AtomicFile.Write(FilePath, JsonSerializer.Serialize(this, Config.Json));
+    }
+
+    public static string FileKey(FileInfo f) => $"{f.FullName}|{f.Length}|{f.LastWriteTimeUtc.Ticks}";
+}
+
+static class AtomicFile
+{
+    public static void Write(string path, string text)
+    {
+        var tmp = path + ".tmp";
+        File.WriteAllText(tmp, text);
+        File.Move(tmp, path, overwrite: true);
+    }
+}
+
+static class Log
+{
+    static readonly object Gate = new();
+    public static void Write(string msg)
+    {
+        try
+        {
+            lock (Gate)
+            {
+                var path = Path.Combine(Config.Home, "log.txt");
+                if (File.Exists(path) && new FileInfo(path).Length > 512 * 1024) File.Move(path, path + ".old", overwrite: true);
+                File.AppendAllText(path, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {msg}{Environment.NewLine}");
+            }
+        }
+        catch { }
+    }
+}

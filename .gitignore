@@ -1,0 +1,28 @@
+# build outputs
+bin/
+obj/
+dist/
+dist-*/
+publish/
+*.exe
+*.pdb
+*.zip
+
+# IDE / user files
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+
+# secrets and local state: never commit these
+.env
+.env.*
+*.pem
+*.pfx
+*.key
+config.json
+uploaded-hashes.json
+selftest.json
+log.txt
+*.log
