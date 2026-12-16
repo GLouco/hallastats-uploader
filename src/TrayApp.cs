@@ -55,7 +55,7 @@ sealed class TrayApp : ApplicationContext
         _startup.CheckedChanged += (_, _) => SetStartup(_startup.Checked);
         _notify.CheckedChanged += (_, _) => { _cfg.Notifications = _notify.Checked; _cfg.Save(); };
 
-        _icon = new NotifyIcon { Icon = LoadIcon(), Text = "HallaStats Uploader", ContextMenuStrip = menu, Visible = true };
+        _icon = new NotifyIcon { Icon = LoadIcon(), Text = "HallaStats Replay Uploader", ContextMenuStrip = menu, Visible = true };
         _icon.DoubleClick += (_, _) => ShowSettings();
 
         _engine.Changed += () => OnUi(UpdateMenu);
@@ -115,7 +115,7 @@ sealed class TrayApp : ApplicationContext
             _account.Text = $"{who}{elo}{sess} · {_me.Uploaded:N0} auto-uploaded";
         }
         else _account.Text = string.IsNullOrWhiteSpace(_cfg.Token) ? "Paste your token in Settings" : $"{_engine.State.UploadedCount:N0} uploaded from this PC";
-        var tip = $"HallaStats Uploader · {_engine.StatusText}";
+        var tip = $"HallaStats Replay Uploader · {_engine.StatusText}";
         _icon.Text = tip.Length > 63 ? tip[..63] : tip;
     }
 
@@ -123,14 +123,14 @@ sealed class TrayApp : ApplicationContext
     {
         var name = _engine.QueueLatest();
         _engine.Refresh();
-        _icon.ShowBalloonTip(2500, "HallaStats Uploader", name == null ? "No replays in the folder." : $"Uploading {name}…", ToolTipIcon.None);
+        _icon.ShowBalloonTip(2500, "HallaStats Replay Uploader", name == null ? "No replays in the folder." : $"Uploading {name}…", ToolTipIcon.None);
     }
 
     void Scan(bool backfill)
     {
         var n = _engine.ScanFolder(backfill);
         _engine.Refresh();
-        _icon.ShowBalloonTip(2500, "HallaStats Uploader", n == 0 ? "No new replays found." : $"{n} replays queued.", ToolTipIcon.None);
+        _icon.ShowBalloonTip(2500, "HallaStats Replay Uploader", n == 0 ? "No new replays found." : $"{n} replays queued.", ToolTipIcon.None);
     }
 
     void Backfill()
@@ -176,7 +176,7 @@ sealed class TrayApp : ApplicationContext
             _cfg.StartWithWindows = on;
             _cfg.Save();
         }
-        catch (Exception e) { MessageBox.Show($"Couldn't change the startup setting: {e.Message}", "HallaStats Uploader"); }
+        catch (Exception e) { MessageBox.Show($"Couldn't change the startup setting: {e.Message}", "HallaStats Replay Uploader"); }
     }
 
     static void Open(string target)

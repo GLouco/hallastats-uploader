@@ -8,7 +8,7 @@
     <AssemblyName>HallaStatsUploader</AssemblyName>
     <RootNamespace>HallaStatsUploader</RootNamespace>
     <Version>0.1.0</Version>
-    <Product>HallaStats Uploader</Product>
+    <Product>HallaStats Replay Uploader</Product>
     <Description>Uploads new Brawlhalla replay files to HallaStats. Reads the replay folder only; never touches the game.</Description>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>

@@ -1,4 +1,4 @@
-# HallaStats Uploader
+# HallaStats Replay Uploader
 
 A small Windows tray app for Brawlhalla players. It watches your `BrawlhallaReplays` folder and uploads each new
 `.replay` file to [hallastats.app](https://hallastats.app), where it becomes a match breakdown on your profile (KO
@@ -6,6 +6,15 @@ timeline, Match Score, habits).
 
 **[Download for Windows (HallaStats-Uploader.exe)](https://github.com/GLouco/hallastats-uploader/releases/latest/download/HallaStats-Uploader.exe)**
 · Windows 10/11 (64-bit) · [all releases](https://github.com/GLouco/hallastats-uploader/releases)
+
+> **Zero impact on FPS or gameplay.** It sits idle in your system tray while you play. It never injects into, reads
+> memory from or touches Brawlhalla. It only wakes up for a split second after a match ends to upload the tiny `.replay`
+> file the game just saved.
+>
+> **100% open source and verifiable: not a virus, not a cheat.** Every line (~800 lines of C#) is right here, mainly
+> [`src/Engine.cs`](src/Engine.cs) and [`src/Api.cs`](src/Api.cs). It has no access to your Discord or Steam login.
+> Every release exe is compiled by [GitHub Actions](.github/workflows/release.yml) from this source, with a
+> `SHA256SUMS.txt` and a signed build-provenance attestation you can check yourself.
 
 ## What it does (and nothing else)
 

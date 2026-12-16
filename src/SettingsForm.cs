@@ -14,7 +14,7 @@ sealed class SettingsForm : Form
     {
         _cfg = cfg;
         _api = api;
-        Text = "HallaStats Uploader · Settings";
+        Text = "HallaStats Replay Uploader · Settings";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
