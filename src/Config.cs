@@ -12,7 +12,10 @@ public sealed class Config
     public string ReplayFolder { get; set; } = DefaultReplayFolder();
     public string SiteUrl { get; set; } = DefaultSite;
     public bool Paused { get; set; }
+    /// <summary>Start with Windows (HKCU Run entry). Turned on by the first run; the tray menu turns it off for good.</summary>
     public bool StartWithWindows { get; set; }
+    /// <summary>False until the first run has applied the Start-with-Windows default (so a later "off" is never undone).</summary>
+    public bool AutoStartInitialized { get; set; }
     public bool Notifications { get; set; } = true;
     /// <summary>True once the files that were already in the folder have been recorded (they're never auto-uploaded).</summary>
     public bool BaselineDone { get; set; }

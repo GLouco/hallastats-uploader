@@ -20,10 +20,18 @@ static class Program
             return 0;
         }
 
-        using var single = new Mutex(true, @"Local\HallaStatsUploader.Single", out var first);
+        // First run from Downloads / Desktop: copy to %LocalAppData%\HallaStats, start that copy, exit (see Installer.cs)
+        if (Installer.TryRelocate(args)) return 0;
+
+        using var single = new Mutex(true, Installer.MutexName, out var first);
+        if (!first && args.Contains(Installer.InstalledFlag))
+        {
+            // just handed over from a download: the copy we replaced may still be closing
+            try { first = single.WaitOne(10_000); } catch (AbandonedMutexException) { first = true; }
+        }
         if (!first) return 0; // already running in the tray
         ApplicationConfiguration.Initialize();
-        Application.Run(new TrayApp(minimized: args.Contains("--minimized")));
+        Application.Run(new TrayApp(minimized: args.Contains("--minimized"), portable: Installer.IsPortable(args)));
         return 0;
     }
 

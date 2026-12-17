@@ -1,14 +1,10 @@
 using System.Diagnostics;
-using Microsoft.Win32;
 
 namespace HallaStatsUploader;
 
 /// <summary>The system-tray icon and its right-click menu.</summary>
 sealed class TrayApp : ApplicationContext
 {
-    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    const string RunName = "HallaStatsUploader";
-
     readonly Config _cfg = Config.Load();
     readonly Engine _engine;
     readonly NotifyIcon _icon;
@@ -22,14 +18,18 @@ sealed class TrayApp : ApplicationContext
     // WindowsFormsSynchronizationContext created before Application.Run froze the settings window.)
     readonly Control _invoker = new();
     MeResult? _me;
+    readonly EventWaitHandle _quitSignal = new(false, EventResetMode.AutoReset, Installer.QuitEventName);
 
-    public TrayApp(bool minimized)
+    public TrayApp(bool minimized, bool portable = false)
     {
         _invoker.CreateControl();
         _ = _invoker.Handle;
         _engine = new Engine(() => _cfg, State.Load());
         _pause.Checked = _cfg.Paused;
-        _startup.Checked = IsStartup();
+        // Start with Windows: on by default from the first run, kept pointing at this exe; off stays off. A portable /
+        // developer run never touches it on its own (the menu toggle still works there).
+        var firstRun = !portable && Installer.InitAutostart(_cfg);
+        _startup.Checked = portable ? Installer.StartupEntryExists() : _cfg.StartWithWindows;
         _notify.Checked = _cfg.Notifications;
 
         var menu = new ContextMenuStrip();
@@ -70,6 +70,12 @@ sealed class TrayApp : ApplicationContext
         _meTimer.Start();
         _ = RefreshMe();
 
+        // a newer download is replacing this copy: quit cleanly so it can be swapped in
+        ThreadPool.RegisterWaitForSingleObject(_quitSignal, (_, _) => OnUi(Quit), null, Timeout.Infinite, executeOnlyOnce: true);
+
+        if (firstRun)
+            _icon.ShowBalloonTip(8000, "HallaStats Replay Uploader is running",
+                "Runs quietly in your tray and starts with Windows (right-click tray icon to change).", ToolTipIcon.Info);
         if (string.IsNullOrWhiteSpace(_cfg.Token) && !minimized) OnUi(ShowSettings);
     }
 
@@ -160,20 +166,13 @@ sealed class TrayApp : ApplicationContext
         _settings.Activate();
     }
 
-    static bool IsStartup()
-    {
-        using var k = Registry.CurrentUser.OpenSubKey(RunKey);
-        return k?.GetValue(RunName) is string;
-    }
-
     void SetStartup(bool on)
     {
         try
         {
-            using var k = Registry.CurrentUser.CreateSubKey(RunKey);
-            if (on) k.SetValue(RunName, $"\"{Environment.ProcessPath}\" --minimized");
-            else k.DeleteValue(RunName, throwOnMissingValue: false);
+            Installer.ApplyStartup(on);
             _cfg.StartWithWindows = on;
+            _cfg.AutoStartInitialized = true;
             _cfg.Save();
         }
         catch (Exception e) { MessageBox.Show($"Couldn't change the startup setting: {e.Message}", "HallaStats Replay Uploader"); }
@@ -187,6 +186,7 @@ sealed class TrayApp : ApplicationContext
     void Quit()
     {
         _icon.Visible = false;
+        _quitSignal.Dispose();
         _engine.Dispose();
         _invoker.Dispose();
         ExitThread();

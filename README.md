@@ -49,12 +49,18 @@ timeline, Match Score, habits).
 Files it keeps in `%APPDATA%\HallaStatsUploader`: `config.json` (your token, folder and toggles), `uploaded-hashes.json`
 (fingerprints of files already uploaded, so nothing is sent twice) and `log.txt`. Delete that folder to reset it.
 
+The program itself lives in `%LocalAppData%\HallaStats\HallaStatsUploader.exe` (see Setup step 2), and the only other
+thing it writes is the optional `HallaStatsUploader` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
+for **Start with Windows**. To remove it completely: untick Start with Windows, Quit, then delete both folders.
+
 ## Setup (2 minutes)
 
 1. **Get your token.** Go to [hallastats.app/uploader](https://hallastats.app/uploader), sign in with Discord and press
    **Generate token**. Copy it (it's only shown once).
 2. **Download and run** [`HallaStats-Uploader.exe`](https://github.com/GLouco/hallastats-uploader/releases/latest/download/HallaStats-Uploader.exe).
-   No installer: it's one file, put it anywhere you like.
+   No installer: the first time it runs it copies itself to `%LocalAppData%\HallaStats\HallaStatsUploader.exe` and runs
+   from there, so you can delete the download afterwards. Downloading a newer version and running it replaces the
+   installed copy the same way.
    - *Windows SmartScreen:* while we're in open beta the exe isn't code-signed yet, so Windows may say "Windows
      protected your PC". Click **More info → Run anyway**. If you'd rather not, build it yourself from this source
      (below).
@@ -63,7 +69,8 @@ Files it keeps in `%APPDATA%\HallaStatsUploader`: `config.json` (your token, fol
 4. **Play Brawlhalla.** Each finished match uploads a few seconds after the game saves the replay, and shows up on your
    HallaStats profile once it's analysed.
 
-Tip: tick **Start with Windows** in the tray menu so you never have to think about it again.
+It runs quietly in your tray and **starts with Windows** by default, so you never have to think about it again. Untick
+**Start with Windows** in the tray menu to turn that off; it stays off.
 
 ### Tray menu
 
@@ -97,6 +104,8 @@ cd hallastats-uploader
 
 - `HallaStats-Uploader.exe --selftest 20` runs the watcher and uploader with no UI for 20 seconds and writes
   `selftest.json` next to the config.
+- `--portable` (or `--no-install`) runs the exe where it is: no copy to `%LocalAppData%` and no automatic Start with
+  Windows. Builds run from `bin\Debug` / `bin\Release` or under a debugger behave the same way.
 - Set the `HALLASTATS_UPLOADER_HOME` environment variable to use a different settings folder; `SiteUrl` in its
   `config.json` can point the app at a local test server. The default is always `https://hallastats.app`.
 

@@ -66,6 +66,11 @@ sealed class SettingsForm : Form
             Text = "Only new .replay files in this folder are read and uploaded. The app never opens, scans or touches the game itself.",
             AutoSize = true, MaximumSize = new Size(440, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(3, 8, 3, 3),
         });
+        grid.Controls.Add(new Label
+        {
+            Text = "Runs quietly in your tray and starts with Windows (right-click tray icon to change).",
+            AutoSize = true, MaximumSize = new Size(440, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(3, 4, 3, 3),
+        });
         grid.Controls.Add(Row(test, _result));
         grid.Controls.Add(Row(save, cancel));
         Controls.Add(grid);
