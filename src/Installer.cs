@@ -16,7 +16,19 @@ static class Installer
     public const string InstalledFlag = "--installed-from-copy";
     /// <summary>Set by a newer copy that is about to replace this one: the tray app quits when it is signalled.</summary>
     public const string QuitEventName = @"Local\HallaStatsUploader.Quit";
+    /// <summary>Set when the user launches the exe again while it's already in the tray: brings MainForm to front.</summary>
+    public const string ShowEventName = @"Local\HallaStatsUploader.Show";
     public const string MutexName = @"Local\HallaStatsUploader.Single";
+
+    public static void SignalRunningInstanceToShow()
+    {
+        try
+        {
+            if (EventWaitHandle.TryOpenExisting(ShowEventName, out var ev))
+                using (ev) ev.Set();
+        }
+        catch { }
+    }
 
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     const string RunName = "HallaStatsUploader";

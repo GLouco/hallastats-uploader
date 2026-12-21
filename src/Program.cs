@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Toolkit.Uwp.Notifications;
 
 namespace HallaStatsUploader;
 
@@ -29,9 +30,21 @@ static class Program
             // just handed over from a download: the copy we replaced may still be closing
             try { first = single.WaitOne(10_000); } catch (AbandonedMutexException) { first = true; }
         }
-        if (!first) return 0; // already running in the tray
+        if (!first)
+        {
+            // Already running in the tray: signal it to bring MainForm to front (unless launched --minimized)
+            if (!args.Contains("--minimized")) Installer.SignalRunningInstanceToShow();
+            return 0;
+        }
+
+        var toastActivated = false;
+        try { toastActivated = ToastNotificationManagerCompat.WasCurrentProcessToastActivated(); } catch { }
+
         ApplicationConfiguration.Initialize();
-        Application.Run(new TrayApp(minimized: args.Contains("--minimized"), portable: Installer.IsPortable(args)));
+        Application.Run(new TrayApp(
+            minimized: args.Contains("--minimized") && !toastActivated,
+            portable: Installer.IsPortable(args),
+            toastActivated: toastActivated));
         return 0;
     }
 
@@ -41,7 +54,7 @@ static class Program
         var state = State.Load();
         using var engine = new Engine(() => cfg, state);
         var uploads = new List<string>();
-        engine.Uploaded += (name, link) => uploads.Add($"{name} -> {link}");
+        engine.Uploaded += m => uploads.Add($"{m.Filename} -> {m.Link}");
         engine.Start();
         Thread.Sleep(TimeSpan.FromSeconds(seconds));
         var result = new

@@ -1,15 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>HallaStatsUploader</AssemblyName>
     <RootNamespace>HallaStatsUploader</RootNamespace>
-    <Version>0.2.0</Version>
-    <Product>HallaStats Replay Uploader</Product>
-    <Description>Uploads new Brawlhalla replay files to HallaStats. Reads the replay folder only; never touches the game.</Description>
+    <Version>1.0.0</Version>
+    <Product>HallaStats Desktop</Product>
+    <Description>HallaStats Desktop companion app: embedded HallaStats dashboard, borderless hotkey overlay, post-match grade toasts, and silent replay auto-uploader. Never touches Brawlhalla.</Description>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <InvariantGlobalization>true</InvariantGlobalization>
@@ -20,5 +20,9 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="app.ico" LogicalName="app.ico" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Toolkit.Uwp.Notifications" Version="7.1.3" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
   </ItemGroup>
 </Project>

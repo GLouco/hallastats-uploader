@@ -3,6 +3,8 @@ using System.Security.Cryptography;
 
 namespace HallaStatsUploader;
 
+public sealed record UploadedMatch(string Filename, long? MatchId, string? Link, bool Queued, bool Duplicate);
+
 /// <summary>
 /// Watches the replay folder and uploads new .replay files.
 /// EAC-safe by design: it only lists and reads files in the replay folder with ordinary file APIs. It never looks at,
@@ -35,8 +37,8 @@ public sealed class Engine : IDisposable
     public string? LastError { get; private set; }
     public int SessionUploads { get; private set; }
 
-    /// <summary>(filename, match link or null) after each successful upload.</summary>
-    public event Action<string, string?>? Uploaded;
+    /// <summary>Fired after each successful upload (includes matchId and queued flag for post-match recap polling).</summary>
+    public event Action<UploadedMatch>? Uploaded;
     public event Action? Changed;
 
     public Engine(Func<Config> config, State state)
@@ -193,7 +195,7 @@ public sealed class Engine : IDisposable
             if (!done.Ok) { _pending.TryRemove(r.f.FullName, out _); Log.Write($"site refused {r.f.Name}: {done.Error}"); continue; }
             MarkDone(r.f.FullName, u.Sha256, counted: true);
             Log.Write($"uploaded {r.f.Name} → {(done.Link ?? "(no link)")} queued={done.Queued} duplicate={done.Duplicate}");
-            Uploaded?.Invoke(r.f.Name, done.Link);
+            Uploaded?.Invoke(new UploadedMatch(r.f.Name, done.MatchId, done.Link, done.Queued, done.Duplicate));
         }
         _state.Save();
         Set(Phase.Idle, "Watching for new replays");

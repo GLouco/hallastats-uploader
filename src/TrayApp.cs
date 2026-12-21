@@ -2,92 +2,224 @@ using System.Diagnostics;
 
 namespace HallaStatsUploader;
 
-/// <summary>The system-tray icon and its right-click menu.</summary>
+/// <summary>
+/// System-tray host for HallaStats Desktop: owns the silent replay Engine, lazy WebView2 MainForm & OverlayForm,
+/// global HotkeyManager, post-match RecapWatcher, native ToastNotifier, dynamic TrayBadge, and SHA-256 Updater.
+/// </summary>
 sealed class TrayApp : ApplicationContext
 {
     readonly Config _cfg = Config.Load();
     readonly Engine _engine;
+    readonly TrayBadge _badge = new();
+    readonly HotkeyManager _hotkeys = new();
+    readonly RecapWatcher _recaps;
+    readonly ToastNotifier _toasts;
+    readonly Updater _updater;
     readonly NotifyIcon _icon;
+
     readonly ToolStripMenuItem _status = new("Starting…") { Enabled = false };
     readonly ToolStripMenuItem _account = new("Not connected yet") { Enabled = false };
+    readonly ToolStripMenuItem _openMainItem;
+    readonly ToolStripMenuItem _overlayItem;
+    readonly ToolStripMenuItem _codexItem;
     readonly ToolStripMenuItem _pause = new("Pause uploads") { CheckOnClick = true };
     readonly ToolStripMenuItem _startup = new("Start with Windows") { CheckOnClick = true };
-    readonly ToolStripMenuItem _notify = new("Upload notifications") { CheckOnClick = true };
-    readonly System.Windows.Forms.Timer _meTimer = new() { Interval = 5 * 60_000 };
-    // Hidden control owned by the UI thread: background events reach the UI through its BeginInvoke. (A hand-made
-    // WindowsFormsSynchronizationContext created before Application.Run froze the settings window.)
-    readonly Control _invoker = new();
-    MeResult? _me;
-    readonly EventWaitHandle _quitSignal = new(false, EventResetMode.AutoReset, Installer.QuitEventName);
+    readonly ToolStripMenuItem _recapNotify = new("Post-match grade toasts") { CheckOnClick = true };
+    readonly ToolStripMenuItem _updateItem;
 
-    public TrayApp(bool minimized, bool portable = false)
+    readonly System.Windows.Forms.Timer _meTimer = new() { Interval = 5 * 60_000 };
+    readonly Control _invoker = new();
+    readonly EventWaitHandle _quitSignal = new(false, EventResetMode.AutoReset, Installer.QuitEventName);
+    readonly EventWaitHandle _showSignal = new(false, EventResetMode.AutoReset, Installer.ShowEventName);
+
+    MeResult? _me;
+    MainForm? _main;
+    OverlayForm? _overlay;
+    SettingsForm? _settings;
+    bool _quitting;
+
+    public TrayApp(bool minimized, bool portable = false, bool toastActivated = false)
     {
         _invoker.CreateControl();
         _ = _invoker.Handle;
+
         _engine = new Engine(() => _cfg, State.Load());
+        _recaps = new RecapWatcher(_engine.Api);
+        _updater = new Updater(() => _cfg, _engine.Api);
+        _toasts = new ToastNotifier(
+            onOpenPath: path => OnUi(() => ShowMain(path)),
+            onApplyUpdate: () => OnUi(ApplyUpdateNow));
+
         _pause.Checked = _cfg.Paused;
-        // Start with Windows: on by default from the first run, kept pointing at this exe; off stays off. A portable /
-        // developer run never touches it on its own (the menu toggle still works there).
         var firstRun = !portable && Installer.InitAutostart(_cfg);
         _startup.Checked = portable ? Installer.StartupEntryExists() : _cfg.StartWithWindows;
-        _notify.Checked = _cfg.Notifications;
+        _recapNotify.Checked = _cfg.RecapNotifications;
+
+        _openMainItem = new ToolStripMenuItem("Open HallaStats Desktop", null, (_, _) => ShowMain())
+        {
+            Font = new Font(SystemFonts.MenuFont ?? SystemFonts.DefaultFont, FontStyle.Bold),
+        };
+        _overlayItem = new ToolStripMenuItem("Open Overlay", null, (_, _) => ToggleOverlay("/queue?overlay=1"));
+        _codexItem = new ToolStripMenuItem("Combo Codex Overlay", null, (_, _) => ToggleOverlay("/combos?overlay=1"));
+        _updateItem = new ToolStripMenuItem("Check for updates…", null, (_, _) => _ = CheckUpdatesManualAsync());
 
         var menu = new ContextMenuStrip();
         menu.Items.Add(_status);
         menu.Items.Add(_account);
         menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(_openMainItem);
+        menu.Items.Add(_overlayItem);
+        menu.Items.Add(_codexItem);
+        menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Upload latest replay", null, (_, _) => UploadLatest());
         menu.Items.Add("Scan folder now", null, (_, _) => Scan(false));
         menu.Items.Add("Backfill older replays…", null, (_, _) => Backfill());
+        menu.Items.Add("Open replay folder", null, (_, _) => OpenExternal(_cfg.ReplayFolder));
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Open HallaStats", null, (_, _) => Open(_me?.Profile?.Url ?? _cfg.Site));
-        menu.Items.Add("Open replay folder", null, (_, _) => Open(_cfg.ReplayFolder));
         menu.Items.Add("Settings…", null, (_, _) => ShowSettings());
-        menu.Items.Add($"Source code on GitHub (v{Api.Version})", null, (_, _) => Open("https://github.com/GLouco/hallastats-uploader"));
         menu.Items.Add(_pause);
         menu.Items.Add(_startup);
-        menu.Items.Add(_notify);
+        menu.Items.Add(_recapNotify);
+        menu.Items.Add(_updateItem);
+        menu.Items.Add($"Source code on GitHub (v{Api.Version})", null, (_, _) => OpenExternal("https://github.com/GLouco/hallastats-uploader"));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Quit", null, (_, _) => Quit());
         menu.Opening += (_, _) => UpdateMenu();
 
         _pause.CheckedChanged += (_, _) => { _cfg.Paused = _pause.Checked; _cfg.Save(); _engine.Refresh(); UpdateMenu(); };
         _startup.CheckedChanged += (_, _) => SetStartup(_startup.Checked);
-        _notify.CheckedChanged += (_, _) => { _cfg.Notifications = _notify.Checked; _cfg.Save(); };
+        _recapNotify.CheckedChanged += (_, _) => { _cfg.RecapNotifications = _recapNotify.Checked; _cfg.Notifications = _recapNotify.Checked; _cfg.Save(); };
 
-        _icon = new NotifyIcon { Icon = LoadIcon(), Text = "HallaStats Replay Uploader", ContextMenuStrip = menu, Visible = true };
-        _icon.DoubleClick += (_, _) => ShowSettings();
-
-        _engine.Changed += () => OnUi(UpdateMenu);
-        _engine.Uploaded += (name, link) => OnUi(() =>
+        _icon = new NotifyIcon
         {
-            if (_cfg.Notifications) _icon.ShowBalloonTip(4000, "Match uploaded to HallaStats", $"{name}\nIt's queued for analysis.", ToolTipIcon.Info);
+            Icon = _badge.Get(Engine.Phase.Idle),
+            Text = "HallaStats Desktop",
+            ContextMenuStrip = menu,
+            Visible = true,
+        };
+        _icon.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowMain(); };
+        _icon.DoubleClick += (_, _) => ShowMain();
+
+        // Bind global hotkeys
+        _hotkeys.Pressed += id => OnUi(() =>
+        {
+            if (id == HotkeyManager.IdOverlay) ToggleOverlay("/queue?overlay=1");
+            else if (id == HotkeyManager.IdCodex) ToggleOverlay("/combos?overlay=1");
+        });
+        RebindHotkeys();
+
+        // Wire engine, recap watcher, and auto-updater
+        _engine.Changed += () => OnUi(UpdateMenu);
+        _engine.Uploaded += m => OnUi(() =>
+        {
+            if (m.MatchId is long id && !m.Duplicate && _cfg.RecapNotifications)
+            {
+                _recaps.Track(id);
+            }
+            else if (_cfg.Notifications)
+            {
+                _icon.ShowBalloonTip(3500, "Match uploaded to HallaStats", $"{m.Filename}\nQueued for analysis.", ToolTipIcon.Info);
+            }
             _ = RefreshMe();
         });
+        _recaps.RecapReady += recap => OnUi(() =>
+        {
+            if (_cfg.RecapNotifications)
+                _toasts.ShowMatchRecap(recap, (t, b) => _icon.ShowBalloonTip(5000, t, b, ToolTipIcon.Info));
+            _ = RefreshMe();
+        });
+        _updater.UpdateReady += ver => OnUi(() =>
+        {
+            UpdateMenu();
+            _toasts.ShowUpdateReady(ver, (t, b) => _icon.ShowBalloonTip(6000, t, b, ToolTipIcon.Info));
+        });
+
         _engine.Start();
 
         _meTimer.Tick += (_, _) => _ = RefreshMe();
         _meTimer.Start();
         _ = RefreshMe();
 
-        // a newer download is replacing this copy: quit cleanly so it can be swapped in
+        // Inter-process signals: newer version replacing us, or user double-clicking exe again to bring MainForm up
         ThreadPool.RegisterWaitForSingleObject(_quitSignal, (_, _) => OnUi(Quit), null, Timeout.Infinite, executeOnlyOnce: true);
+        ThreadPool.RegisterWaitForSingleObject(_showSignal, (_, _) => OnUi(() => ShowMain()), null, Timeout.Infinite, executeOnlyOnce: false);
 
         if (firstRun)
-            _icon.ShowBalloonTip(8000, "HallaStats Replay Uploader is running",
-                "Runs quietly in your tray and starts with Windows (right-click tray icon to change).", ToolTipIcon.Info);
-        if (string.IsNullOrWhiteSpace(_cfg.Token) && !minimized) OnUi(ShowSettings);
+        {
+            _icon.ShowBalloonTip(7000, "HallaStats Desktop is running",
+                $"Runs quietly in your tray and starts with Windows. Press {_cfg.OverlayHotkey} for the live overlay.", ToolTipIcon.Info);
+        }
+
+        UpdateMenu();
+
+        // Zero-FPS-impact boot: on --minimized startup (when StartMinimized is on), NEVER create WebView2 until opened.
+        if (!(minimized && _cfg.StartMinimized) && !toastActivated)
+        {
+            var initialPath = string.IsNullOrWhiteSpace(_cfg.Token) ? "/uploader" : "/";
+            OnUi(() => ShowMain(initialPath));
+        }
     }
 
     void OnUi(Action a)
     {
+        if (_quitting) return;
         try { if (!_invoker.IsDisposed) _invoker.BeginInvoke(a); } catch (InvalidOperationException) { }
     }
 
-    static Icon LoadIcon()
+    void RebindHotkeys()
     {
-        using var s = typeof(TrayApp).Assembly.GetManifestResourceStream("app.ico");
-        return s != null ? new Icon(s, SystemInformation.SmallIconSize) : SystemIcons.Application;
+        _hotkeys.Rebind(_cfg.OverlayHotkey, _cfg.CodexHotkey);
+        _overlayItem.Text = string.IsNullOrWhiteSpace(_cfg.OverlayHotkey) ? "Open Overlay" : $"Open Overlay ({_cfg.OverlayHotkey})";
+        _codexItem.Text = string.IsNullOrWhiteSpace(_cfg.CodexHotkey) ? "Combo Codex Overlay" : $"Combo Codex ({_cfg.CodexHotkey})";
+    }
+
+    MainForm EnsureMainForm()
+    {
+        if (_main == null || _main.IsDisposed)
+        {
+            _main = new MainForm(
+                getConfig: () => _cfg,
+                onTokenReceived: token => OnUi(() => ApplyPairedToken(token)),
+                onOpenOverlay: () => ToggleOverlay("/queue?overlay=1"),
+                onOpenCodex: () => ToggleOverlay("/combos?overlay=1"),
+                onOpenSettings: ShowSettings);
+            UpdateMainStatus();
+        }
+        return _main;
+    }
+
+    OverlayForm EnsureOverlayForm()
+    {
+        if (_overlay == null || _overlay.IsDisposed)
+        {
+            _overlay = new OverlayForm(
+                getConfig: () => _cfg,
+                onTokenReceived: token => OnUi(() => ApplyPairedToken(token)),
+                onPopOutToMain: path => ShowMain(path));
+        }
+        return _overlay;
+    }
+
+    void ShowMain(string? path = null)
+    {
+        EnsureMainForm().ShowAndNavigate(path);
+        UpdateMainStatus();
+    }
+
+    void ToggleOverlay(string overlayPath)
+    {
+        EnsureOverlayForm().ToggleForPath(overlayPath);
+    }
+
+    void ApplyPairedToken(string token)
+    {
+        _cfg.Token = token.Trim();
+        _cfg.Save();
+        _engine.Rewatch();
+        _engine.Refresh();
+        _ = RefreshMe();
+        UpdateMenu();
+        _icon.ShowBalloonTip(4000, "HallaStats Desktop Connected", "Replay auto-uploading is now active.", ToolTipIcon.Info);
     }
 
     async Task RefreshMe()
@@ -95,7 +227,25 @@ sealed class TrayApp : ApplicationContext
         if (string.IsNullOrWhiteSpace(_cfg.Token)) return;
         try { _me = await _engine.Api.Me(); }
         catch (Exception e) { Log.Write($"/me failed: {e.Message}"); }
-        UpdateMenu();
+        OnUi(UpdateMenu);
+    }
+
+    string? AccountSummary()
+    {
+        if (_me == null) return null;
+        var who = _me.Profile?.Name ?? _me.User?.DisplayName ?? "Connected";
+        var elo = _me.Profile?.Rating is int r ? $" · {r:N0} Elo" : "";
+        var s = _me.Session;
+        var sess = s is { Active: true }
+            ? $" · {s.Wins}W-{s.Losses}L{(s.Delta is int d ? $" ({(d >= 0 ? "+" : "")}{d})" : "")}"
+            : "";
+        return $"{who}{elo}{sess}";
+    }
+
+    void UpdateMainStatus()
+    {
+        if (_main == null || _main.IsDisposed) return;
+        _main.UpdateStatus(_engine.Status, _engine.StatusText, AccountSummary());
     }
 
     void UpdateMenu()
@@ -110,33 +260,84 @@ sealed class TrayApp : ApplicationContext
             _ => _me != null ? "● Connected · idle" : "● Idle",
         };
         _status.Text = $"{label}: {_engine.StatusText}";
+
         if (_me != null)
         {
-            var who = _me.Profile?.Name ?? _me.User?.DisplayName ?? "Connected";
-            var elo = _me.Profile?.Rating is int r ? $" · {r:N0} Elo" : "";
-            var s = _me.Session;
-            var sess = s == null ? "" : s.Active
-                ? $" · session {s.Wins}W-{s.Losses}L{(s.Delta is int d ? $" ({(d >= 0 ? "+" : "")}{d})" : "")}"
-                : "";
-            _account.Text = $"{who}{elo}{sess} · {_me.Uploaded:N0} auto-uploaded";
+            var summary = AccountSummary();
+            _account.Text = $"{summary} · {_me.Uploaded:N0} auto-uploaded";
         }
-        else _account.Text = string.IsNullOrWhiteSpace(_cfg.Token) ? "Paste your token in Settings" : $"{_engine.State.UploadedCount:N0} uploaded from this PC";
-        var tip = $"HallaStats Replay Uploader · {_engine.StatusText}";
+        else
+        {
+            _account.Text = string.IsNullOrWhiteSpace(_cfg.Token)
+                ? "Open HallaStats to connect in 1 click"
+                : $"{_engine.State.UploadedCount:N0} uploaded from this PC";
+        }
+
+        _updateItem.Text = _updater.HasReadyUpdate
+            ? $"Restart to update ({_updater.ReadyVersion})…"
+            : "Check for updates…";
+
+        _icon.Icon = _badge.Get(_engine.Status);
+        var tip = $"HallaStats Desktop · {_engine.StatusText}";
         _icon.Text = tip.Length > 63 ? tip[..63] : tip;
+        UpdateMainStatus();
+    }
+
+    async Task CheckUpdatesManualAsync()
+    {
+        if (_updater.HasReadyUpdate)
+        {
+            ConfirmAndApplyUpdate();
+            return;
+        }
+        _updateItem.Enabled = false;
+        _updateItem.Text = "Checking for updates…";
+        try
+        {
+            var res = await _updater.CheckAsync(userInitiated: true);
+            if (res.UpdateAvailable)
+            {
+                ConfirmAndApplyUpdate();
+            }
+            else
+            {
+                MessageBox.Show(res.Message, "HallaStats Desktop · Updates", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        }
+        finally
+        {
+            _updateItem.Enabled = true;
+            UpdateMenu();
+        }
+    }
+
+    void ConfirmAndApplyUpdate()
+    {
+        if (!_updater.HasReadyUpdate) return;
+        var ok = MessageBox.Show(
+            $"HallaStats Desktop {_updater.ReadyVersion} has been downloaded and verified (SHA-256).\n\nRestart now to install the update?",
+            "Update Ready", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+        if (ok == DialogResult.Yes) ApplyUpdateNow();
+    }
+
+    void ApplyUpdateNow()
+    {
+        if (!_updater.ApplyPendingUpdate())
+            MessageBox.Show("Could not launch the update installer. Check log.txt for details.", "HallaStats Desktop");
     }
 
     void UploadLatest()
     {
         var name = _engine.QueueLatest();
         _engine.Refresh();
-        _icon.ShowBalloonTip(2500, "HallaStats Replay Uploader", name == null ? "No replays in the folder." : $"Uploading {name}…", ToolTipIcon.None);
+        _icon.ShowBalloonTip(2500, "HallaStats Desktop", name == null ? "No replays in the folder." : $"Uploading {name}…", ToolTipIcon.None);
     }
 
     void Scan(bool backfill)
     {
         var n = _engine.ScanFolder(backfill);
         _engine.Refresh();
-        _icon.ShowBalloonTip(2500, "HallaStats Replay Uploader", n == 0 ? "No new replays found." : $"{n} replays queued.", ToolTipIcon.None);
+        _icon.ShowBalloonTip(2500, "HallaStats Desktop", n == 0 ? "No new replays found." : $"{n} replays queued.", ToolTipIcon.None);
     }
 
     void Backfill()
@@ -147,7 +348,6 @@ sealed class TrayApp : ApplicationContext
         if (ok == DialogResult.OK) Scan(true);
     }
 
-    SettingsForm? _settings;
     void ShowSettings()
     {
         if (_settings is { IsDisposed: false }) { _settings.Activate(); return; }
@@ -157,9 +357,12 @@ sealed class TrayApp : ApplicationContext
             if (_settings.DialogResult == DialogResult.OK)
             {
                 _cfg.Save();
+                _recapNotify.Checked = _cfg.RecapNotifications;
+                RebindHotkeys();
                 _engine.Rewatch();
                 _engine.Refresh();
                 _ = RefreshMe();
+                UpdateMenu();
             }
         };
         _settings.Show();
@@ -175,18 +378,30 @@ sealed class TrayApp : ApplicationContext
             _cfg.AutoStartInitialized = true;
             _cfg.Save();
         }
-        catch (Exception e) { MessageBox.Show($"Couldn't change the startup setting: {e.Message}", "HallaStats Replay Uploader"); }
+        catch (Exception e) { MessageBox.Show($"Couldn't change the startup setting: {e.Message}", "HallaStats Desktop"); }
     }
 
-    static void Open(string target)
+    static void OpenExternal(string target)
     {
         try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }); } catch { }
     }
 
     void Quit()
     {
+        if (_quitting) return;
+        _quitting = true;
         _icon.Visible = false;
+        _meTimer.Stop();
+        _meTimer.Dispose();
+        _overlay?.ForceClose();
+        _main?.ForceClose();
+        _hotkeys.Dispose();
+        _recaps.Dispose();
+        _toasts.Dispose();
+        _updater.Dispose();
+        _badge.Dispose();
         _quitSignal.Dispose();
+        _showSignal.Dispose();
         _engine.Dispose();
         _invoker.Dispose();
         ExitThread();

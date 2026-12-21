@@ -3,6 +3,15 @@ using System.Text.Json.Serialization;
 
 namespace HallaStatsUploader;
 
+public sealed class WindowRect
+{
+    public int X { get; set; }
+    public int Y { get; set; }
+    public int Width { get; set; }
+    public int Height { get; set; }
+    public bool Maximized { get; set; }
+}
+
 /// <summary>Settings + local state in %APPDATA%\HallaStatsUploader (override with HALLASTATS_UPLOADER_HOME for tests).</summary>
 public sealed class Config
 {
@@ -19,6 +28,15 @@ public sealed class Config
     public bool Notifications { get; set; } = true;
     /// <summary>True once the files that were already in the folder have been recorded (they're never auto-uploaded).</summary>
     public bool BaselineDone { get; set; }
+
+    // v1.0 Desktop Companion settings (backward-compatible defaults when upgrading from v0.2.0 config.json)
+    public string OverlayHotkey { get; set; } = "Alt+H";
+    public string CodexHotkey { get; set; } = "Alt+C";
+    public bool RecapNotifications { get; set; } = true;
+    public bool AutoUpdate { get; set; } = true;
+    public bool StartMinimized { get; set; } = true;
+    public WindowRect? WindowBounds { get; set; }
+    public WindowRect? OverlayBounds { get; set; }
 
     /// <summary>Where Brawlhalla writes replays: %USERPROFILE%\BrawlhallaReplays on a normal install. A few other spots
     /// (Documents / OneDrive-redirected folders) are checked too; the first that exists wins. Settings has a folder picker

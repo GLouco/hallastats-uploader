@@ -64,6 +64,27 @@ public sealed class MeSession
     [JsonPropertyName("delta")] public int? Delta { get; set; }
     [JsonPropertyName("endElo")] public int? EndElo { get; set; }
 }
+public sealed class RecapResult
+{
+    [JsonPropertyName("status")] public string Status { get; set; } = "queued";
+    [JsonPropertyName("matchId")] public long MatchId { get; set; }
+    [JsonPropertyName("link")] public string? Link { get; set; }
+    [JsonPropertyName("map")] public string? Map { get; set; }
+    [JsonPropertyName("mode")] public string? Mode { get; set; }
+    [JsonPropertyName("legend")] public string? Legend { get; set; }
+    [JsonPropertyName("won")] public bool? Won { get; set; }
+    [JsonPropertyName("score")] public int? Score { get; set; }
+    [JsonPropertyName("grade")] public string? Grade { get; set; }
+    [JsonPropertyName("badges")] public List<string> Badges { get; set; } = new();
+    [JsonPropertyName("opponentName")] public string? OpponentName { get; set; }
+}
+public sealed class LatestReleaseResult
+{
+    [JsonPropertyName("version")] public string Version { get; set; } = "";
+    [JsonPropertyName("assetUrl")] public string? AssetUrl { get; set; }
+    [JsonPropertyName("sha256")] public string? Sha256 { get; set; }
+    [JsonPropertyName("releaseUrl")] public string? ReleaseUrl { get; set; }
+}
 
 public sealed class ApiException(string message, HttpStatusCode? status = null) : Exception(message)
 {
@@ -71,12 +92,18 @@ public sealed class ApiException(string message, HttpStatusCode? status = null) 
     public bool Unauthorized => Status == HttpStatusCode.Unauthorized;
 }
 
-/// <summary>The site's /api/uploader/* endpoints, plus the direct PUT to the presigned storage URL.</summary>
+/// <summary>The site's /api/uploader/* endpoints, plus direct PUT to presigned storage and update downloads.</summary>
 public sealed class Api(Func<Config> config)
 {
     static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(60) };
-    public static readonly string Version = typeof(Api).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
-    static Api() => Http.DefaultRequestHeaders.UserAgent.ParseAdd($"HallaStatsUploader/{Version} (+https://github.com/GLouco/hallastats-uploader)");
+    static readonly HttpClient DownloadHttp = new() { Timeout = TimeSpan.FromMinutes(10) };
+    public static readonly string Version = typeof(Api).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
+    static Api()
+    {
+        var ua = $"HallaStatsDesktop/{Version} (+https://github.com/GLouco/hallastats-uploader)";
+        Http.DefaultRequestHeaders.UserAgent.ParseAdd(ua);
+        DownloadHttp.DefaultRequestHeaders.UserAgent.ParseAdd(ua);
+    }
 
     HttpRequestMessage Req(HttpMethod m, string path)
     {
@@ -130,5 +157,28 @@ public sealed class Api(Func<Config> config)
         r.Content = JsonContent.Create(new { sha256, r2Key, filename });
         using var res = await Http.SendAsync(r, ct);
         return await Read<CompleteResult>(res);
+    }
+
+    public async Task<RecapResult> GetRecapAsync(long matchId, CancellationToken ct = default)
+    {
+        using var res = await Http.SendAsync(Req(HttpMethod.Get, $"/api/uploader/match/{matchId}/recap"), ct);
+        return await Read<RecapResult>(res);
+    }
+
+    public async Task<LatestReleaseResult> GetLatestReleaseAsync(CancellationToken ct = default)
+    {
+        var c = config();
+        using var req = new HttpRequestMessage(HttpMethod.Get, $"{c.Site}/api/uploader/latest");
+        using var res = await Http.SendAsync(req, ct);
+        return await Read<LatestReleaseResult>(res);
+    }
+
+    public static async Task DownloadToFileAsync(string url, string destinationPath, CancellationToken ct = default)
+    {
+        using var res = await DownloadHttp.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+        if (!res.IsSuccessStatusCode) throw new ApiException($"Download failed (HTTP {(int)res.StatusCode}).", res.StatusCode);
+        await using var src = await res.Content.ReadAsStreamAsync(ct);
+        await using var dst = new FileStream(destinationPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
+        await src.CopyToAsync(dst, ct);
     }
 }

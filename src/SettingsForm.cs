@@ -1,12 +1,17 @@
 namespace HallaStatsUploader;
 
-/// <summary>Settings: upload token (from the site's /account page), replay folder, connection test.</summary>
+/// <summary>Settings: upload token, replay folder, global overlay hotkeys, notifications, auto-update, connection test.</summary>
 sealed class SettingsForm : Form
 {
     readonly Config _cfg;
     readonly Api _api;
     readonly TextBox _token = new() { UseSystemPasswordChar = true, Width = 360, PlaceholderText = "hsu_…" };
     readonly TextBox _folder = new() { Width = 300 };
+    readonly TextBox _overlayKey;
+    readonly TextBox _codexKey;
+    readonly CheckBox _recapToasts;
+    readonly CheckBox _autoUpdate;
+    readonly CheckBox _startMin;
     readonly Label _result = new() { AutoSize = true, MaximumSize = new Size(440, 0), ForeColor = SystemColors.GrayText };
     readonly Label _folderState = new() { AutoSize = true, MaximumSize = new Size(440, 0) };
 
@@ -14,7 +19,7 @@ sealed class SettingsForm : Form
     {
         _cfg = cfg;
         _api = api;
-        Text = "HallaStats Replay Uploader · Settings";
+        Text = "HallaStats Desktop · Settings";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
@@ -35,8 +40,9 @@ sealed class SettingsForm : Form
             using var d = new FolderBrowserDialog { SelectedPath = _folder.Text, Description = "Your Brawlhalla replay folder" };
             if (d.ShowDialog(this) == DialogResult.OK) _folder.Text = d.SelectedPath;
         };
-        var getToken = new LinkLabel { Text = $"Get your token: {cfg.Site}/uploader (sign in with Discord)", AutoSize = true };
-        getToken.LinkClicked += (_, _) => { try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo($"{_cfg.Site}/uploader") { UseShellExecute = true }); } catch { } };
+        var getToken = new LinkLabel { Text = $"Get your token: {cfg.Site}/uploader (or sign in inside HallaStats Desktop)", AutoSize = true };
+        getToken.LinkClicked += (_, _) => WebHost.OpenExternal($"{_cfg.Site}/uploader");
+
         var detect = new Button { Text = "Find automatically", AutoSize = true };
         detect.Click += (_, _) =>
         {
@@ -45,36 +51,76 @@ sealed class SettingsForm : Form
             else _folderState.Text = "Couldn't find BrawlhallaReplays. Play one match first (the game makes the folder), or press Browse….";
         };
         _folder.TextChanged += (_, _) => ShowFolderState();
+
+        _overlayKey = MakeHotkeyBox(cfg.OverlayHotkey);
+        _codexKey = MakeHotkeyBox(cfg.CodexHotkey);
+        var clearOverlay = new Button { Text = "Clear", AutoSize = true };
+        clearOverlay.Click += (_, _) => _overlayKey.Text = "";
+        var clearCodex = new Button { Text = "Clear", AutoSize = true };
+        clearCodex.Click += (_, _) => _codexKey.Text = "";
+
+        _recapToasts = new CheckBox { Text = "Post-match grade recap notifications", AutoSize = true, Checked = cfg.RecapNotifications, Margin = new Padding(3, 8, 3, 2) };
+        _autoUpdate = new CheckBox { Text = "Check for updates automatically (SHA-256 verified)", AutoSize = true, Checked = cfg.AutoUpdate, Margin = new Padding(3, 2, 3, 2) };
+        _startMin = new CheckBox { Text = "Start minimized in system tray (zero boot WebView2 overhead)", AutoSize = true, Checked = cfg.StartMinimized, Margin = new Padding(3, 2, 3, 4) };
+
         var test = new Button { Text = "Test connection", AutoSize = true };
         test.Click += async (_, _) => await Test(test);
         var save = new Button { Text = "Save", AutoSize = true, DialogResult = DialogResult.OK };
         var cancel = new Button { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
         AcceptButton = save;
         CancelButton = cancel;
-        save.Click += (_, _) => { _cfg.Token = _token.Text.Trim(); _cfg.ReplayFolder = _folder.Text.Trim(); };
+        save.Click += (_, _) =>
+        {
+            _cfg.Token = _token.Text.Trim();
+            _cfg.ReplayFolder = _folder.Text.Trim();
+            _cfg.OverlayHotkey = _overlayKey.Text.Trim();
+            _cfg.CodexHotkey = _codexKey.Text.Trim();
+            _cfg.RecapNotifications = _recapToasts.Checked;
+            _cfg.Notifications = _recapToasts.Checked;
+            _cfg.AutoUpdate = _autoUpdate.Checked;
+            _cfg.StartMinimized = _startMin.Checked;
+        };
 
-        // No Dock.Fill here: an auto-sizing form with a fill-docked auto-sizing child loops in layout and freezes the UI.
         var grid = new TableLayoutPanel { ColumnCount = 1, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Location = new Point(Padding.Left, Padding.Top) };
         grid.Controls.Add(new Label { Text = "Upload token", AutoSize = true, Font = new Font(Font, FontStyle.Bold) });
         grid.Controls.Add(Row(_token, show));
         grid.Controls.Add(getToken);
+
         grid.Controls.Add(new Label { Text = "Replay folder", AutoSize = true, Font = new Font(Font, FontStyle.Bold), Margin = new Padding(3, 12, 3, 3) });
         grid.Controls.Add(Row(_folder, browse, detect));
         grid.Controls.Add(_folderState);
+
+        grid.Controls.Add(new Label { Text = "Borderless overlay hotkeys (click box & press combo)", AutoSize = true, Font = new Font(Font, FontStyle.Bold), Margin = new Padding(3, 12, 3, 3) });
+        grid.Controls.Add(Row(new Label { Text = "Live Queue:", AutoSize = true, Padding = new Padding(0, 5, 4, 0) }, _overlayKey, clearOverlay,
+            new Label { Text = "Combo Codex:", AutoSize = true, Padding = new Padding(10, 5, 4, 0) }, _codexKey, clearCodex));
+
+        grid.Controls.Add(_recapToasts);
+        grid.Controls.Add(_autoUpdate);
+        grid.Controls.Add(_startMin);
+
         grid.Controls.Add(new Label
         {
-            Text = "Only new .replay files in this folder are read and uploaded. The app never opens, scans or touches the game itself.",
-            AutoSize = true, MaximumSize = new Size(440, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(3, 8, 3, 3),
-        });
-        grid.Controls.Add(new Label
-        {
-            Text = "Runs quietly in your tray and starts with Windows (right-click tray icon to change).",
-            AutoSize = true, MaximumSize = new Size(440, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(3, 4, 3, 3),
+            Text = "EAC-safe: only reads new .replay files in your replay folder and uses standard Windows UI APIs. Never opens, injects into, or reads Brawlhalla memory.",
+            AutoSize = true, MaximumSize = new Size(480, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(3, 8, 3, 3),
         });
         grid.Controls.Add(Row(test, _result));
         grid.Controls.Add(Row(save, cancel));
         Controls.Add(grid);
         ShowFolderState();
+    }
+
+    static TextBox MakeHotkeyBox(string initial)
+    {
+        var tb = new TextBox { Width = 110, ReadOnly = true, Text = initial ?? "", PlaceholderText = "Disabled", BackColor = SystemColors.Window };
+        tb.KeyDown += (_, e) =>
+        {
+            e.SuppressKeyPress = true;
+            e.Handled = true;
+            if (e.KeyCode is Keys.Back or Keys.Delete) { tb.Text = ""; return; }
+            var formatted = HotkeyManager.FormatKeys(e.KeyData);
+            if (!string.IsNullOrEmpty(formatted)) tb.Text = formatted;
+        };
+        return tb;
     }
 
     void ShowFolderState()
