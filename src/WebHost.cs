@@ -104,6 +104,11 @@ static class WebHost
                 {
                     onCloseOverlay?.Invoke();
                 }
+                else if (type == "getUploaderStatus")
+                {
+                    var hasToken = !string.IsNullOrWhiteSpace(cfg.Token);
+                    core.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "uploaderStatus", hasToken }));
+                }
             }
             catch (Exception ex)
             {
@@ -111,7 +116,7 @@ static class WebHost
             }
         };
 
-        core.NavigationCompleted += (_, _) =>
+        void PushUploaderStatus()
         {
             try
             {
@@ -121,7 +126,10 @@ static class WebHost
                 core.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "uploaderStatus", hasToken }));
             }
             catch { }
-        };
+        }
+
+        core.DOMContentLoaded += (_, _) => PushUploaderStatus();
+        core.NavigationCompleted += (_, _) => PushUploaderStatus();
     }
 
     public static async Task TrySuspendAsync(WebView2? view)

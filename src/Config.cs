@@ -30,13 +30,19 @@ public sealed class Config
     public bool BaselineDone { get; set; }
 
     // v1.0 Desktop Companion settings (backward-compatible defaults when upgrading from v0.2.0 config.json)
-    public string OverlayHotkey { get; set; } = "Alt+H";
+    public string HudHotkey { get; set; } = "Alt+T";
+    public string ScoutHotkey { get; set; } = "Alt+S";
     public string CodexHotkey { get; set; } = "Alt+C";
+    public bool AutoScoutEnabled { get; set; } = true;
+    public int ScoutAutoHideSeconds { get; set; } = 14;
+    /// <summary>Legacy v1.0-rc field kept for backward-compatible JSON deserialization.</summary>
+    public string OverlayHotkey { get; set; } = "";
     public bool RecapNotifications { get; set; } = true;
     public bool AutoUpdate { get; set; } = true;
     public bool StartMinimized { get; set; } = true;
     public WindowRect? WindowBounds { get; set; }
     public WindowRect? OverlayBounds { get; set; }
+    public WindowRect? HudBounds { get; set; }
 
     /// <summary>Where Brawlhalla writes replays: %USERPROFILE%\BrawlhallaReplays on a normal install. A few other spots
     /// (Documents / OneDrive-redirected folders) are checked too; the first that exists wins. Settings has a folder picker

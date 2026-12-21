@@ -113,9 +113,9 @@ sealed class MainForm : Form
             Padding = new Padding(0, 5, 0, 0),
             BackColor = Color.Transparent,
         };
-        var btnOverlay = MakeBarButton("Overlay", "Toggle live overlay (hotkey)");
+        var btnOverlay = MakeBarButton("Tactical HUD", "Toggle Tactical HUD (Alt+T)");
         btnOverlay.Click += (_, _) => _onOpenOverlay();
-        var btnCodex = MakeBarButton("Combos", "Toggle Combo Codex overlay");
+        var btnCodex = MakeBarButton("Combos", "Toggle Combo Codex overlay (Alt+C)");
         btnCodex.Click += (_, _) => _onOpenCodex();
         var btnReload = MakeBarButton("↻", "Reload page");
         btnReload.Click += (_, _) => Reload();

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using HallaStatsUploader.Scout;
 using Microsoft.Toolkit.Uwp.Notifications;
 
 namespace HallaStatsUploader;
@@ -8,6 +9,16 @@ static class Program
     [STAThread]
     static int Main(string[] args)
     {
+        // --test-scout <imagePath> [selfName] [outJsonPath]: offline OCR + live /api/uploader/scout verification
+        var ts = Array.IndexOf(args, "--test-scout");
+        if (ts >= 0 && args.Length > ts + 1)
+        {
+            var imgPath = args[ts + 1];
+            var selfName = args.Length > ts + 2 ? args[ts + 2] : null;
+            var outPath = args.Length > ts + 3 ? args[ts + 3] : Path.Combine(Config.Home, "test-scout.json");
+            return TestScout(imgPath, selfName, outPath);
+        }
+
         // --selftest <seconds>: no UI. Runs the watcher + uploader with the saved config for that long, then writes
         // selftest.json next to the config and exits (exit code 0 = at least one upload or duplicate handled, 2 = none).
         var st = Array.IndexOf(args, "--selftest");
@@ -65,5 +76,44 @@ static class Program
         File.WriteAllText(Path.Combine(Config.Home, "selftest.json"), JsonSerializer.Serialize(result, Config.Json));
         Log.Write($"selftest done: {uploads.Count} uploads, status {engine.Status}");
         return uploads.Count > 0 || state.Uploaded.Count > 0 ? 0 : 2;
+    }
+
+    static int TestScout(string imagePath, string? selfName, string outPath)
+    {
+        using var bmp = new Bitmap(imagePath);
+        var det = VsDetector.AnalyzeImageAsync(bmp, selfName).GetAwaiter().GetResult();
+
+        List<ScoutPlayer>? live = null;
+        string? apiError = null;
+        var cfg = Config.Load();
+        if (det.OpponentNames.Count > 0 && !string.IsNullOrWhiteSpace(cfg.Token))
+        {
+            try
+            {
+                var api = new Api(() => cfg);
+                live = ScoutController.ScoutWithOcrFallbackAsync(api, det.OpponentNames, region: "EU", selfElo: 2100).GetAwaiter().GetResult();
+            }
+            catch (Exception ex)
+            {
+                apiError = ex.Message;
+            }
+        }
+
+        var report = new
+        {
+            imagePath,
+            dimensions = $"{bmp.Width}x{bmp.Height}",
+            ocrAvailable = NameOcr.IsAvailable,
+            det.IsLoadingScreen,
+            det.Is2v2,
+            det.HeaderText,
+            det.Cards,
+            det.OpponentNames,
+            liveScout = live,
+            apiError,
+        };
+        var json = JsonSerializer.Serialize(report, Config.Json);
+        File.WriteAllText(outPath, json);
+        return det.IsLoadingScreen && det.OpponentNames.Count > 0 ? 0 : 2;
     }
 }

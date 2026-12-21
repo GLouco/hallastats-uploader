@@ -1,9 +1,11 @@
 using System.Diagnostics;
+using HallaStatsUploader.Scout;
 
 namespace HallaStatsUploader;
 
 /// <summary>
-/// System-tray host for HallaStats Desktop: owns the silent replay Engine, lazy WebView2 MainForm & OverlayForm,
+/// System-tray host for HallaStats Desktop: owns the silent replay Engine, EAC-safe ScoutController,
+/// passive click-through ScoutCardForm, native Alt+T TacticalHudForm, lazy WebView2 MainForm & Combo Codex OverlayForm,
 /// global HotkeyManager, post-match RecapWatcher, native ToastNotifier, dynamic TrayBadge, and SHA-256 Updater.
 /// </summary>
 sealed class TrayApp : ApplicationContext
@@ -15,13 +17,16 @@ sealed class TrayApp : ApplicationContext
     readonly RecapWatcher _recaps;
     readonly ToastNotifier _toasts;
     readonly Updater _updater;
+    readonly ScoutController _scout;
     readonly NotifyIcon _icon;
 
     readonly ToolStripMenuItem _status = new("Starting…") { Enabled = false };
     readonly ToolStripMenuItem _account = new("Not connected yet") { Enabled = false };
     readonly ToolStripMenuItem _openMainItem;
-    readonly ToolStripMenuItem _overlayItem;
+    readonly ToolStripMenuItem _hudItem;
+    readonly ToolStripMenuItem _scoutItem;
     readonly ToolStripMenuItem _codexItem;
+    readonly ToolStripMenuItem _autoScout = new("Auto-scout loading screens") { CheckOnClick = true };
     readonly ToolStripMenuItem _pause = new("Pause uploads") { CheckOnClick = true };
     readonly ToolStripMenuItem _startup = new("Start with Windows") { CheckOnClick = true };
     readonly ToolStripMenuItem _recapNotify = new("Post-match grade toasts") { CheckOnClick = true };
@@ -35,6 +40,8 @@ sealed class TrayApp : ApplicationContext
     MeResult? _me;
     MainForm? _main;
     OverlayForm? _overlay;
+    TacticalHudForm? _hud;
+    ScoutCardForm? _scoutCard;
     SettingsForm? _settings;
     bool _quitting;
 
@@ -46,6 +53,10 @@ sealed class TrayApp : ApplicationContext
         _engine = new Engine(() => _cfg, State.Load());
         _recaps = new RecapWatcher(_engine.Api);
         _updater = new Updater(() => _cfg, _engine.Api);
+        _scout = new ScoutController(
+            () => _cfg,
+            _engine.Api,
+            () => (_me?.Profile?.Name ?? _me?.User?.DisplayName, _me?.Profile?.Region, _me?.Profile?.Rating));
         _toasts = new ToastNotifier(
             onOpenPath: path => OnUi(() => ShowMain(path)),
             onApplyUpdate: () => OnUi(ApplyUpdateNow));
@@ -54,12 +65,14 @@ sealed class TrayApp : ApplicationContext
         var firstRun = !portable && Installer.InitAutostart(_cfg);
         _startup.Checked = portable ? Installer.StartupEntryExists() : _cfg.StartWithWindows;
         _recapNotify.Checked = _cfg.RecapNotifications;
+        _autoScout.Checked = _cfg.AutoScoutEnabled;
 
         _openMainItem = new ToolStripMenuItem("Open HallaStats Desktop", null, (_, _) => ShowMain())
         {
             Font = new Font(SystemFonts.MenuFont ?? SystemFonts.DefaultFont, FontStyle.Bold),
         };
-        _overlayItem = new ToolStripMenuItem("Open Overlay", null, (_, _) => ToggleOverlay("/queue?overlay=1"));
+        _hudItem = new ToolStripMenuItem("Tactical HUD", null, (_, _) => ToggleHud());
+        _scoutItem = new ToolStripMenuItem("Scout Screen Now", null, (_, _) => _ = TriggerManualScoutAsync());
         _codexItem = new ToolStripMenuItem("Combo Codex Overlay", null, (_, _) => ToggleOverlay("/combos?overlay=1"));
         _updateItem = new ToolStripMenuItem("Check for updates…", null, (_, _) => _ = CheckUpdatesManualAsync());
 
@@ -68,7 +81,8 @@ sealed class TrayApp : ApplicationContext
         menu.Items.Add(_account);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(_openMainItem);
-        menu.Items.Add(_overlayItem);
+        menu.Items.Add(_hudItem);
+        menu.Items.Add(_scoutItem);
         menu.Items.Add(_codexItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Upload latest replay", null, (_, _) => UploadLatest());
@@ -77,6 +91,7 @@ sealed class TrayApp : ApplicationContext
         menu.Items.Add("Open replay folder", null, (_, _) => OpenExternal(_cfg.ReplayFolder));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Settings…", null, (_, _) => ShowSettings());
+        menu.Items.Add(_autoScout);
         menu.Items.Add(_pause);
         menu.Items.Add(_startup);
         menu.Items.Add(_recapNotify);
@@ -86,6 +101,7 @@ sealed class TrayApp : ApplicationContext
         menu.Items.Add("Quit", null, (_, _) => Quit());
         menu.Opening += (_, _) => UpdateMenu();
 
+        _autoScout.CheckedChanged += (_, _) => { _cfg.AutoScoutEnabled = _autoScout.Checked; _cfg.Save(); };
         _pause.CheckedChanged += (_, _) => { _cfg.Paused = _pause.Checked; _cfg.Save(); _engine.Refresh(); UpdateMenu(); };
         _startup.CheckedChanged += (_, _) => SetStartup(_startup.Checked);
         _recapNotify.CheckedChanged += (_, _) => { _cfg.RecapNotifications = _recapNotify.Checked; _cfg.Notifications = _recapNotify.Checked; _cfg.Save(); };
@@ -100,13 +116,26 @@ sealed class TrayApp : ApplicationContext
         _icon.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowMain(); };
         _icon.DoubleClick += (_, _) => ShowMain();
 
-        // Bind global hotkeys
+        // Bind global hotkeys: Alt+T (Tactical HUD), Alt+C (Combo Codex), Alt+S (Manual Scout)
         _hotkeys.Pressed += id => OnUi(() =>
         {
-            if (id == HotkeyManager.IdOverlay) ToggleOverlay("/queue?overlay=1");
+            if (id == HotkeyManager.IdHud) ToggleHud();
             else if (id == HotkeyManager.IdCodex) ToggleOverlay("/combos?overlay=1");
+            else if (id == HotkeyManager.IdScout) _ = TriggerManualScoutAsync();
         });
         RebindHotkeys();
+
+        // Wire EAC-safe live opponent scout events
+        _scout.OpponentsScouted += (players, _, vp) => OnUi(() =>
+        {
+            EnsureScoutCardForm().ShowOpponents(players, vp, _cfg.ScoutAutoHideSeconds, _cfg.HudHotkey);
+            if (_hud is { IsDisposed: false, Visible: true }) _hud.RefreshLiveMatchCards();
+        });
+        _scout.LoadingScreenEnded += () => OnUi(() =>
+        {
+            if (_scoutCard is { IsDisposed: false, Visible: true })
+                _scoutCard.ScheduleHideAfterLoading(_cfg.ScoutAutoHideSeconds);
+        });
 
         // Wire engine, recap watcher, and auto-updater
         _engine.Changed += () => OnUi(UpdateMenu);
@@ -147,7 +176,7 @@ sealed class TrayApp : ApplicationContext
         if (firstRun)
         {
             _icon.ShowBalloonTip(7000, "HallaStats Desktop is running",
-                $"Runs quietly in your tray and starts with Windows. Press {_cfg.OverlayHotkey} for the live overlay.", ToolTipIcon.Info);
+                $"Runs quietly in your tray and starts with Windows. Press {_cfg.HudHotkey} for Tactical HUD.", ToolTipIcon.Info);
         }
 
         UpdateMenu();
@@ -168,8 +197,9 @@ sealed class TrayApp : ApplicationContext
 
     void RebindHotkeys()
     {
-        _hotkeys.Rebind(_cfg.OverlayHotkey, _cfg.CodexHotkey);
-        _overlayItem.Text = string.IsNullOrWhiteSpace(_cfg.OverlayHotkey) ? "Open Overlay" : $"Open Overlay ({_cfg.OverlayHotkey})";
+        _hotkeys.Rebind(_cfg.HudHotkey, _cfg.CodexHotkey, _cfg.ScoutHotkey);
+        _hudItem.Text = string.IsNullOrWhiteSpace(_cfg.HudHotkey) ? "Tactical HUD" : $"Tactical HUD ({_cfg.HudHotkey})";
+        _scoutItem.Text = string.IsNullOrWhiteSpace(_cfg.ScoutHotkey) ? "Scout Screen Now" : $"Scout Screen Now ({_cfg.ScoutHotkey})";
         _codexItem.Text = string.IsNullOrWhiteSpace(_cfg.CodexHotkey) ? "Combo Codex Overlay" : $"Combo Codex ({_cfg.CodexHotkey})";
     }
 
@@ -180,7 +210,7 @@ sealed class TrayApp : ApplicationContext
             _main = new MainForm(
                 getConfig: () => _cfg,
                 onTokenReceived: token => OnUi(() => ApplyPairedToken(token)),
-                onOpenOverlay: () => ToggleOverlay("/queue?overlay=1"),
+                onOpenOverlay: ToggleHud,
                 onOpenCodex: () => ToggleOverlay("/combos?overlay=1"),
                 onOpenSettings: ShowSettings);
             UpdateMainStatus();
@@ -200,15 +230,56 @@ sealed class TrayApp : ApplicationContext
         return _overlay;
     }
 
+    TacticalHudForm EnsureHudForm()
+    {
+        if (_hud == null || _hud.IsDisposed)
+        {
+            _hud = new TacticalHudForm(
+                getConfig: () => _cfg,
+                api: _engine.Api,
+                scout: _scout,
+                onOpenMainPath: path => ShowMain(path),
+                onOpenCodexOverlay: () => ToggleOverlay("/combos?overlay=1"),
+                onOpenQueueOverlay: () => ToggleOverlay("/queue?overlay=1"));
+        }
+        return _hud;
+    }
+
+    ScoutCardForm EnsureScoutCardForm()
+    {
+        if (_scoutCard == null || _scoutCard.IsDisposed) _scoutCard = new ScoutCardForm();
+        return _scoutCard;
+    }
+
     void ShowMain(string? path = null)
     {
         EnsureMainForm().ShowAndNavigate(path);
         UpdateMainStatus();
     }
 
+    void ToggleHud()
+    {
+        EnsureHudForm().ToggleHud();
+    }
+
     void ToggleOverlay(string overlayPath)
     {
         EnsureOverlayForm().ToggleForPath(overlayPath);
+    }
+
+    async Task TriggerManualScoutAsync()
+    {
+        var (ok, msg) = await _scout.ScoutScreenNowAsync();
+        if (!ok)
+        {
+            OnUi(() =>
+            {
+                if (_hud is { IsDisposed: false, Visible: true })
+                    _hud.ShowWithPlayers(_scout.LastPlayers, msg);
+                else
+                    _icon.ShowBalloonTip(3000, "HallaStats Live Scout", msg, ToolTipIcon.Info);
+            });
+        }
     }
 
     void ApplyPairedToken(string token)
@@ -296,13 +367,9 @@ sealed class TrayApp : ApplicationContext
         {
             var res = await _updater.CheckAsync(userInitiated: true);
             if (res.UpdateAvailable)
-            {
                 ConfirmAndApplyUpdate();
-            }
             else
-            {
                 MessageBox.Show(res.Message, "HallaStats Desktop · Updates", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            }
         }
         finally
         {
@@ -358,6 +425,7 @@ sealed class TrayApp : ApplicationContext
             {
                 _cfg.Save();
                 _recapNotify.Checked = _cfg.RecapNotifications;
+                _autoScout.Checked = _cfg.AutoScoutEnabled;
                 RebindHotkeys();
                 _engine.Rewatch();
                 _engine.Refresh();
@@ -393,6 +461,9 @@ sealed class TrayApp : ApplicationContext
         _icon.Visible = false;
         _meTimer.Stop();
         _meTimer.Dispose();
+        _scout.Dispose();
+        _scoutCard?.ForceClose();
+        _hud?.ForceClose();
         _overlay?.ForceClose();
         _main?.ForceClose();
         _hotkeys.Dispose();

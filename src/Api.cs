@@ -53,6 +53,7 @@ public sealed class MeProfile
     [JsonPropertyName("name")] public string? Name { get; set; }
     [JsonPropertyName("rating")] public int? Rating { get; set; }
     [JsonPropertyName("tier")] public string? Tier { get; set; }
+    [JsonPropertyName("region")] public string? Region { get; set; }
     [JsonPropertyName("url")] public string? Url { get; set; }
 }
 public sealed class MeSession
@@ -84,6 +85,67 @@ public sealed class LatestReleaseResult
     [JsonPropertyName("assetUrl")] public string? AssetUrl { get; set; }
     [JsonPropertyName("sha256")] public string? Sha256 { get; set; }
     [JsonPropertyName("releaseUrl")] public string? ReleaseUrl { get; set; }
+}
+public sealed class ScoutLegend
+{
+    [JsonPropertyName("id")] public int Id { get; set; }
+    [JsonPropertyName("name")] public string Name { get; set; } = "";
+}
+public sealed class ScoutH2H
+{
+    [JsonPropertyName("wins")] public int Wins { get; set; }
+    [JsonPropertyName("losses")] public int Losses { get; set; }
+}
+public sealed class ScoutPlayer
+{
+    [JsonPropertyName("queryName")] public string QueryName { get; set; } = "";
+    [JsonPropertyName("found")] public bool Found { get; set; }
+    [JsonPropertyName("ambiguous")] public bool Ambiguous { get; set; }
+    [JsonPropertyName("brawlhallaId")] public long? BrawlhallaId { get; set; }
+    [JsonPropertyName("name")] public string? Name { get; set; }
+    [JsonPropertyName("region")] public string? Region { get; set; }
+    [JsonPropertyName("tier")] public string? Tier { get; set; }
+    [JsonPropertyName("elo")] public int? Elo { get; set; }
+    [JsonPropertyName("peakElo")] public int? PeakElo { get; set; }
+    [JsonPropertyName("wins")] public int? Wins { get; set; }
+    [JsonPropertyName("losses")] public int? Losses { get; set; }
+    [JsonPropertyName("winrate")] public double? Winrate { get; set; }
+    [JsonPropertyName("topLegends")] public List<ScoutLegend> TopLegends { get; set; } = new();
+    [JsonPropertyName("avgGrade")] public string? AvgGrade { get; set; }
+    [JsonPropertyName("avgScore")] public int? AvgScore { get; set; }
+    [JsonPropertyName("analyzedMatches")] public int AnalyzedMatches { get; set; }
+    [JsonPropertyName("topHabits")] public List<string> TopHabits { get; set; } = new();
+    [JsonPropertyName("h2h")] public ScoutH2H? H2H { get; set; }
+    [JsonPropertyName("profileUrl")] public string? ProfileUrl { get; set; }
+}
+public sealed class ScoutResult
+{
+    [JsonPropertyName("players")] public List<ScoutPlayer> Players { get; set; } = new();
+}
+public sealed class SessionMatchItem
+{
+    [JsonPropertyName("id")] public long Id { get; set; }
+    [JsonPropertyName("won")] public bool? Won { get; set; }
+    [JsonPropertyName("legend")] public string? Legend { get; set; }
+    [JsonPropertyName("opponentName")] public string? OpponentName { get; set; }
+    [JsonPropertyName("grade")] public string? Grade { get; set; }
+    [JsonPropertyName("score")] public int? Score { get; set; }
+    [JsonPropertyName("playedAt")] public string? PlayedAt { get; set; }
+}
+public sealed class SessionResult
+{
+    [JsonPropertyName("name")] public string? Name { get; set; }
+    [JsonPropertyName("brawlhallaId")] public long? BrawlhallaId { get; set; }
+    [JsonPropertyName("region")] public string? Region { get; set; }
+    [JsonPropertyName("elo")] public int? Elo { get; set; }
+    [JsonPropertyName("peakElo")] public int? PeakElo { get; set; }
+    [JsonPropertyName("tier")] public string? Tier { get; set; }
+    [JsonPropertyName("sessionWins")] public int SessionWins { get; set; }
+    [JsonPropertyName("sessionLosses")] public int SessionLosses { get; set; }
+    [JsonPropertyName("avgGrade")] public string? AvgGrade { get; set; }
+    [JsonPropertyName("avgScore")] public int? AvgScore { get; set; }
+    [JsonPropertyName("streak")] public int Streak { get; set; }
+    [JsonPropertyName("recentMatches")] public List<SessionMatchItem> RecentMatches { get; set; } = new();
 }
 
 public sealed class ApiException(string message, HttpStatusCode? status = null) : Exception(message)
@@ -171,6 +233,24 @@ public sealed class Api(Func<Config> config)
         using var req = new HttpRequestMessage(HttpMethod.Get, $"{c.Site}/api/uploader/latest");
         using var res = await Http.SendAsync(req, ct);
         return await Read<LatestReleaseResult>(res);
+    }
+
+    public async Task<ScoutResult> ScoutAsync(IEnumerable<string> names, string? region = null, int? selfElo = null, CancellationToken ct = default)
+    {
+        var clean = names.Select(n => n.Trim()).Where(n => n.Length >= 2).Distinct(StringComparer.OrdinalIgnoreCase).Take(4).ToList();
+        if (clean.Count == 0) return new ScoutResult();
+        var qs = new List<string>();
+        foreach (var n in clean) qs.Add($"name={Uri.EscapeDataString(n)}");
+        if (!string.IsNullOrWhiteSpace(region)) qs.Add($"region={Uri.EscapeDataString(region.Trim())}");
+        if (selfElo is int elo and > 0) qs.Add($"selfElo={elo}");
+        using var res = await Http.SendAsync(Req(HttpMethod.Get, $"/api/uploader/scout?{string.Join("&", qs)}"), ct);
+        return await Read<ScoutResult>(res);
+    }
+
+    public async Task<SessionResult> GetSessionAsync(CancellationToken ct = default)
+    {
+        using var res = await Http.SendAsync(Req(HttpMethod.Get, "/api/uploader/session"), ct);
+        return await Read<SessionResult>(res);
     }
 
     public static async Task DownloadToFileAsync(string url, string destinationPath, CancellationToken ct = default)

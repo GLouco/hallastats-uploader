@@ -15,8 +15,9 @@ sealed class HotkeyManager : NativeWindow, IDisposable
     const uint MOD_WIN = 0x0008;
     const uint MOD_NOREPEAT = 0x4000;
 
-    public const int IdOverlay = 1;
+    public const int IdHud = 1;
     public const int IdCodex = 2;
+    public const int IdScout = 3;
 
     readonly HashSet<int> _registered = new();
 
@@ -27,12 +28,13 @@ sealed class HotkeyManager : NativeWindow, IDisposable
         CreateHandle(new CreateParams { Caption = "HallaStatsHotkeyHost" });
     }
 
-    public (bool OverlayOk, bool CodexOk) Rebind(string? overlaySpec, string? codexSpec)
+    public (bool HudOk, bool CodexOk, bool ScoutOk) Rebind(string? hudSpec, string? codexSpec, string? scoutSpec)
     {
         UnregisterAll();
-        var ok1 = RegisterSpec(IdOverlay, overlaySpec);
+        var ok1 = RegisterSpec(IdHud, hudSpec);
         var ok2 = RegisterSpec(IdCodex, codexSpec);
-        return (ok1, ok2);
+        var ok3 = RegisterSpec(IdScout, scoutSpec);
+        return (ok1, ok2, ok3);
     }
 
     bool RegisterSpec(int id, string? spec)
