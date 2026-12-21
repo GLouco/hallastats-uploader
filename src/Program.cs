@@ -180,10 +180,33 @@ static class Program
         var podiumDetectedCount = 0;
         var podiumEndedCount = 0;
         var loadingEndedCount = 0;
+        var sample2v2 = new List<ScoutPlayer>
+        {
+            new()
+            {
+                QueryName = "wave dash shine dair down b", Name = "wave dash shine dair down b", Found = true,
+                Tier = "Valhallan", Region = "EU", Elo = 2380, PeakElo = 2460, Wins = 112, Losses = 64, Winrate = 63.6,
+                CurrentLegend = "Teros", CurrentLegendIconUrl = "https://hallastats.app/legends/teros.png",
+                Tags = ["ON MAIN", "CLIMBING"], AvgGrade = "A", AvgScore = 712,
+                H2H = new ScoutH2H { Wins = 2, Losses = 1 },
+                TopHabits = ["Spot-dodges out of hitstun 68%", "Attacks on landing 54%"],
+            },
+            new()
+            {
+                QueryName = "Quitus", Name = "Quitus", Found = true,
+                Tier = "Diamond", Region = "EU", Elo = 2195, PeakElo = 2280, Wins = 89, Losses = 71, Winrate = 55.6,
+                CurrentLegend = "Sidra", CurrentLegendIconUrl = "https://hallastats.app/legends/sidra.png",
+                Tags = ["OFF-MAIN", "HIGH RISK"], AvgGrade = "B", AvgScore = 590,
+                H2H = new ScoutH2H { Wins = 4, Losses = 2 },
+                TopHabits = ["Jumps after hitstun 61%", "Dodges away out of hitstun 49%"],
+            },
+        };
+        PortraitCache.PrefetchForPlayersAsync(sample2v2).GetAwaiter().GetResult();
+
         scout.PodiumDetected += (r, h) =>
         {
             podiumDetectedCount++;
-            podium.ShowForPodium(r, h, [new ScoutPlayer { QueryName = "Napal", Name = "Napal", Found = true, Elo = 2320, Tier = "Valhallan" }], null, "Alt+T");
+            podium.ShowForPodium(r, h, sample2v2, new SessionResult { SessionWins = 4, SessionLosses = 1, Streak = 3, AvgGrade = "A", AvgScore = 720, Elo = 2410 }, "Alt+T");
         };
         scout.PodiumEnded += () => { podiumEndedCount++; podium.Hide(); };
         scout.LoadingScreenEnded += () => loadingEndedCount++;
@@ -196,23 +219,38 @@ static class Program
             scout.CheckPodiumState(false, vp, null, t0.AddMilliseconds(i * 700), forceHideForLoading: false);
         var stayedDuring8sGrace = scout.IsOnPodiumScreen && podium.IsVisible && podiumEndedCount == 0;
 
-        // 2) Recap completes at t0+7.5s -> upgrades podium & grants fresh 10s readable window (until t0+17.5s)
+        // 2) Recap completes at t0+7.5s -> upgrades podium & grants fresh 25s readable window (until t0+32.5s)
         var tRecap = t0.AddSeconds(7.5);
-        podium.UpdateRecap(new RecapResult
+        var sampleRecap = new RecapResult
         {
-            Status = "done", MatchId = 13396, Won = true, Legend = "Diana", Grade = "S", Score = 860,
-            OpponentName = "Napal", OpponentLegend = "Bödvar",
-            Badges = ["Neutral King", "KO Machine"],
+            Status = "done", MatchId = 13396, Won = true, Legend = "Diana", LegendIconUrl = "https://hallastats.app/legends/diana.png",
+            Map = "Small Fortress of Wolves", Mode = "Ranked 2v2", Grade = "S", Score = 860,
+            OpponentName = "wave dash shine dair down b & Quitus", OpponentLegend = "Teros",
+            Badges = ["Neutral King", "Damage Leader", "KO Machine", "Unreadable"],
             Stats = new RecapStats { DamageDealt = 625, DamageTaken = 318, Accuracy = 44.9, NeutralWinPct = 63.6, DmgPerOpening = 20.0, Kos = 3, Falls = 1 },
-            TopHabits = ["Aerial-heavy (73% airborne)", "Dodged after hitstun 56%"],
-        });
+            TopHabits = ["Aerial-heavy (73% airborne)", "Dodged after hitstun 56%", "Dodged away out of hitstun 44%"],
+        };
+        PortraitCache.PrefetchUrlsAsync([sampleRecap.LegendIconUrl]).GetAwaiter().GetResult();
+        podium.UpdateRecap(sampleRecap);
         scout.ExtendPodiumReadableWindow(ScoutController.PodiumRecapExtension, tRecap);
-        for (var i = 1; i <= 12; i++)
-            scout.CheckPodiumState(false, vp, null, tRecap.AddMilliseconds(i * 750), forceHideForLoading: false);
-        var stayedDuring10sRecapExt = scout.IsOnPodiumScreen && podium.IsVisible && podiumEndedCount == 0;
 
-        // 3) After grace expires (tRecap + 10.5s), 3 consecutive misses MUST stay visible; 4th miss MUST hide
-        var tAfter = tRecap.AddSeconds(10.5);
+        // Capture rendered 2v2 left & right podium wings for visual verification before hiding
+        var outDir = Path.GetDirectoryName(outPath) ?? Config.Home;
+        var (leftBmp, rightBmp) = podium.RenderWingsToBitmaps();
+        if (leftBmp != null) { leftBmp.Save(Path.Combine(outDir, "podium_2v2_left.png"), System.Drawing.Imaging.ImageFormat.Png); leftBmp.Dispose(); }
+        if (rightBmp != null) { rightBmp.Save(Path.Combine(outDir, "podium_2v2_right.png"), System.Drawing.Imaging.ImageFormat.Png); rightBmp.Dispose(); }
+
+        var rightWingSafe = podium.RenderedOpponentCount == 2
+            && podium.RightWingScreenBounds.Left >= (int)(vp.Width * 0.74)
+            && podium.RightWingScreenBounds.Right <= (int)(vp.Width * 0.99);
+
+        // Verify 25s readable extension holds through tRecap + 24s (never hides early)
+        for (var i = 1; i <= 24; i++)
+            scout.CheckPodiumState(false, vp, null, tRecap.AddSeconds(i), forceHideForLoading: false);
+        var stayedDuring25sRecapExt = scout.IsOnPodiumScreen && podium.IsVisible && podiumEndedCount == 0;
+
+        // 3) After 25s grace expires (tRecap + 25.5s), 3 consecutive misses MUST stay visible; 4th miss MUST hide
+        var tAfter = tRecap.AddSeconds(25.5);
         scout.CheckPodiumState(false, vp, null, tAfter, false);
         scout.CheckPodiumState(false, vp, null, tAfter.AddMilliseconds(450), false);
         scout.CheckPodiumState(false, vp, null, tAfter.AddMilliseconds(900), false);
@@ -220,7 +258,7 @@ static class Program
         scout.CheckPodiumState(false, vp, null, tAfter.AddMilliseconds(1350), false);
         var hidAfter4thMiss = !scout.IsOnPodiumScreen && !podium.IsVisible && podiumEndedCount == 1;
 
-        // 4) New LOADING screen MUST hide podium immediately even during 8s grace window
+        // 4) New LOADING screen MUST hide podium immediately even during 25s extension / 8s grace window
         var tNew = tAfter.AddSeconds(5);
         scout.NotifyReplaySaved(vp, tNew);
         var reopenedOk = scout.IsOnPodiumScreen && podium.IsVisible;
@@ -236,7 +274,7 @@ static class Program
 
         var defaultAutoHideIs3 = cfg.ScoutAutoHideSeconds == 3;
         using var card = new ScoutCardForm();
-        card.ShowOpponents([new ScoutPlayer { QueryName = "Napal", Name = "Napal", Found = true, Elo = 2320, Tier = "Valhallan" }], vp, cfg.ScoutAutoHideSeconds, "Alt+T");
+        card.ShowOpponents([sample2v2[0]], vp, cfg.ScoutAutoHideSeconds, "Alt+T");
         var cardShown = card.Visible;
         var sw = System.Diagnostics.Stopwatch.StartNew();
         card.ScheduleHideAfterLoading(cfg.ScoutAutoHideSeconds);
@@ -249,15 +287,18 @@ static class Program
         var cardHidInAround3s = !card.Visible && sw.ElapsedMilliseconds >= 2600 && sw.ElapsedMilliseconds <= 3900;
         card.ForceClose();
 
-        var allOk = stayedDuring8sGrace && stayedDuring10sRecapExt && stayedAfter3Misses && hidAfter4thMiss
+        var allOk = stayedDuring8sGrace && stayedDuring25sRecapExt && rightWingSafe && stayedAfter3Misses && hidAfter4thMiss
             && reopenedOk && hidImmediatelyOnLoading && didNotEndOn1Miss && endedOn2ndMiss
             && defaultAutoHideIs3 && cardShown && cardHidInAround3s;
 
         var report = new
         {
             allOk,
+            rendered2v2Opponents = podium.RenderedOpponentCount,
+            rightWingBounds = $"{podium.RightWingScreenBounds.Left},{podium.RightWingScreenBounds.Top},{podium.RightWingScreenBounds.Width}x{podium.RightWingScreenBounds.Height}",
+            rightWingSafe,
             stayedDuring8sGrace,
-            stayedDuring10sRecapExt,
+            stayedDuring25sRecapExt,
             stayedAfter3Misses,
             hidAfter4thMiss,
             reopenedOk,
@@ -268,9 +309,6 @@ static class Program
             cardShown,
             cardHideElapsedMs = sw.ElapsedMilliseconds,
             cardHidInAround3s,
-            podiumDetectedCount,
-            podiumEndedCount,
-            loadingEndedCount,
         };
         File.WriteAllText(outPath, JsonSerializer.Serialize(report, Config.Json));
         return allOk ? 0 : 2;

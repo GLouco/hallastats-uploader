@@ -6,6 +6,15 @@ using HallaStatsUploader.Scout;
 
 namespace HallaStatsUploader;
 
+public sealed class LastMatchSnapshot
+{
+    public RecapResult? Recap { get; set; }
+    public bool IsAnalysing { get; set; }
+    public long? PendingMatchId { get; set; }
+    public List<ScoutPlayer> Opponents { get; set; } = new();
+    public DateTime? UpdatedAtUtc { get; set; }
+}
+
 /// <summary>
 /// Valorant-Tracker-style Alt+T Tactical HUD (100% native GDI+ WinForms — 0 WebView2 processes, instant toggle).
 /// Windows 11 rounded corners (DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND), fully rounded controls/cards/pills,
@@ -30,6 +39,7 @@ sealed class TacticalHudForm : Form
     readonly Func<Config> _getConfig;
     readonly Api _api;
     readonly ScoutController _scout;
+    readonly Func<LastMatchSnapshot> _getLastMatch;
     readonly Action<string> _onOpenMainPath;
     readonly Action _onOpenCodexOverlay;
     readonly Action _onOpenQueueOverlay;
@@ -37,9 +47,11 @@ sealed class TacticalHudForm : Form
     readonly Panel _header;
     readonly Label _footer;
     readonly RoundedButton _tabLive;
+    readonly RoundedButton _tabLastMatch;
     readonly RoundedButton _tabSession;
     readonly RoundedButton _tabCombos;
     readonly Panel _livePane;
+    readonly Panel _lastMatchPane;
     readonly Panel _sessionPane;
     readonly Panel _combosPane;
 
@@ -52,6 +64,14 @@ sealed class TacticalHudForm : Form
     readonly Label _liveStatus;
     readonly StakesHeaderPanel _stakesBar;
     readonly DarkScrollPanel _liveScroll;
+
+    // Last Match tab controls
+    readonly Panel _lastHeader;
+    readonly Label _lastSub;
+    readonly RoundedButton _openReplayBtn;
+    readonly RoundedButton _refreshLastBtn;
+    readonly DarkScrollPanel _lastScroll;
+    bool _loadingLastMatch;
 
     // Session tab controls
     readonly Panel _sessHeader;
@@ -78,6 +98,7 @@ sealed class TacticalHudForm : Form
         Func<Config> getConfig,
         Api api,
         ScoutController scout,
+        Func<LastMatchSnapshot> getLastMatch,
         Action<string> onOpenMainPath,
         Action onOpenCodexOverlay,
         Action onOpenQueueOverlay)
@@ -85,6 +106,7 @@ sealed class TacticalHudForm : Form
         _getConfig = getConfig;
         _api = api;
         _scout = scout;
+        _getLastMatch = getLastMatch;
         _onOpenMainPath = onOpenMainPath;
         _onOpenCodexOverlay = onOpenCodexOverlay;
         _onOpenQueueOverlay = onOpenQueueOverlay;
@@ -136,15 +158,16 @@ sealed class TacticalHudForm : Form
 
         var tabsFlow = new FlowLayoutPanel
         {
-            Location = new Point(Px(126), Px(9)),
+            Location = new Point(Px(120), Px(9)),
             AutoSize = true,
             WrapContents = false,
             BackColor = Color.Transparent,
         };
-        _tabLive = MakeTabBtn("Live Match", Px(96), Px(30), () => SelectTab(0));
-        _tabSession = MakeTabBtn("Session", Px(82), Px(30), () => SelectTab(1));
-        _tabCombos = MakeTabBtn("Combos", Px(82), Px(30), () => SelectTab(2));
-        tabsFlow.Controls.AddRange([_tabLive, _tabSession, _tabCombos]);
+        _tabLive = MakeTabBtn("Live Match", Px(90), Px(30), () => SelectTab(0));
+        _tabLastMatch = MakeTabBtn("Last Match", Px(90), Px(30), () => SelectTab(1));
+        _tabSession = MakeTabBtn("Session", Px(74), Px(30), () => SelectTab(2));
+        _tabCombos = MakeTabBtn("Combos", Px(74), Px(30), () => SelectTab(3));
+        tabsFlow.Controls.AddRange([_tabLive, _tabLastMatch, _tabSession, _tabCombos]);
 
         var rightBtns = new FlowLayoutPanel
         {
@@ -154,7 +177,7 @@ sealed class TacticalHudForm : Form
             Padding = new Padding(0, Px(9), 0, 0),
             BackColor = Color.Transparent,
         };
-        var fullBtn = MakeMiniBtn("Full App", Px(82), Px(29), () => { HideAndRestoreFocus(restoreFocus: false); _onOpenMainPath("/"); });
+        var fullBtn = MakeMiniBtn("Full App", Px(78), Px(29), () => { HideAndRestoreFocus(restoreFocus: false); _onOpenMainPath("/"); });
         var closeBtn = MakeMiniBtn("×", Px(30), Px(29), () => HideAndRestoreFocus());
         rightBtns.Controls.AddRange([fullBtn, closeBtn]);
 
@@ -212,7 +235,43 @@ sealed class TacticalHudForm : Form
         _livePane.Controls.Add(_liveStatus);
         _livePane.Controls.Add(_searchBar);
 
-        // ---- TAB 2: SESSION ----
+        // ---- TAB 2: LAST MATCH (PERSISTENT POST-MATCH BREAKDOWN) ----
+        _lastMatchPane = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Px(14), Px(10), Px(14), Px(8)), BackColor = OverlayTheme.BgWindow, Visible = false };
+        _lastHeader = new Panel { Dock = DockStyle.Top, Height = Px(34), BackColor = Color.Transparent };
+        _lastSub = new Label
+        {
+            Text = "Post-match breakdown",
+            ForeColor = OverlayTheme.TextMuted,
+            Font = new Font("Segoe UI", 9.0f, FontStyle.Bold),
+            AutoSize = true,
+            Location = new Point(0, Px(7)),
+        };
+        _openReplayBtn = MakeAccentBtn("Full 2D Replay ↗", Px(144), Px(29), OpenLastMatchReplay);
+        _openReplayBtn.Enabled = false;
+        _refreshLastBtn = MakeMiniBtn("↻ Refresh", Px(84), Px(29), () => _ = FetchLatestRecapIfNeededAsync(force: true));
+        var lastBtns = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Right,
+            AutoSize = true,
+            WrapContents = false,
+            Padding = new Padding(0, Px(2), 0, 0),
+            BackColor = Color.Transparent,
+        };
+        lastBtns.Controls.AddRange([_openReplayBtn, _refreshLastBtn]);
+        _lastHeader.Controls.Add(lastBtns);
+        _lastHeader.Controls.Add(_lastSub);
+
+        _lastScroll = new DarkScrollPanel
+        {
+            Dock = DockStyle.Fill,
+            BackColor = OverlayTheme.BgWindow,
+            ItemGap = Px(10),
+            TopPadding = Px(6),
+        };
+        _lastMatchPane.Controls.Add(_lastScroll);
+        _lastMatchPane.Controls.Add(_lastHeader);
+
+        // ---- TAB 3: SESSION ----
         _sessionPane = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Px(14), Px(10), Px(14), Px(8)), BackColor = OverlayTheme.BgWindow, Visible = false };
         _sessHeader = new Panel { Dock = DockStyle.Top, Height = Px(32), BackColor = Color.Transparent };
         _sessSub = new Label
@@ -339,6 +398,7 @@ sealed class TacticalHudForm : Form
         };
 
         Controls.Add(_livePane);
+        Controls.Add(_lastMatchPane);
         Controls.Add(_sessionPane);
         Controls.Add(_combosPane);
         Controls.Add(_footer);
@@ -535,6 +595,7 @@ sealed class TacticalHudForm : Form
         }
 
         _liveScroll.ReflowChildren();
+        _lastScroll.ReflowChildren();
         _sessScroll.ReflowChildren();
     }
 
@@ -550,11 +611,14 @@ sealed class TacticalHudForm : Form
         if (fg != IntPtr.Zero && fg != Handle) _prevForeground = fg;
 
         RefreshLiveMatchCards();
+        if (_activeTab == 1) RefreshLastMatch();
         PositionNearActiveScreen(_prevForeground);
         Show();
         TopMost = true;
         Activate();
-        if (_activeTab == 1) _ = LoadSessionAsync();
+        try { SetForegroundWindow(Handle); } catch { }
+        if (_activeTab == 1) _ = FetchLatestRecapIfNeededAsync(force: false);
+        else if (_activeTab == 2) _ = LoadSessionAsync();
     }
 
     public void ShowWithPlayers(List<ScoutPlayer> players, string? statusMsg = null)
@@ -601,15 +665,18 @@ sealed class TacticalHudForm : Form
     {
         _activeTab = idx;
         _livePane.Visible = idx == 0;
-        _sessionPane.Visible = idx == 1;
-        _combosPane.Visible = idx == 2;
+        _lastMatchPane.Visible = idx == 1;
+        _sessionPane.Visible = idx == 2;
+        _combosPane.Visible = idx == 3;
 
         StyleTab(_tabLive, idx == 0);
-        StyleTab(_tabSession, idx == 1);
-        StyleTab(_tabCombos, idx == 2);
+        StyleTab(_tabLastMatch, idx == 1);
+        StyleTab(_tabSession, idx == 2);
+        StyleTab(_tabCombos, idx == 3);
 
         if (idx == 0) RefreshLiveMatchCards();
-        else if (idx == 1) _ = LoadSessionAsync();
+        else if (idx == 1) { RefreshLastMatch(); _ = FetchLatestRecapIfNeededAsync(force: false); }
+        else if (idx == 2) _ = LoadSessionAsync();
         else FitHeightToActiveTab(forceAutoFit: !_userResizedHeight);
     }
 
@@ -633,7 +700,8 @@ sealed class TacticalHudForm : Form
         {
             0 => chromeH + _livePane.Padding.Vertical + _searchBar.Height + _liveStatus.Height +
                  (_stakesBar.Visible ? _stakesBar.Height : 0) + _liveScroll.TotalContentHeight + S(10),
-            1 => chromeH + _sessionPane.Padding.Vertical + _sessHeader.Height + _kpiRow.Height +
+            1 => chromeH + _lastMatchPane.Padding.Vertical + _lastHeader.Height + _lastScroll.TotalContentHeight + S(10),
+            2 => chromeH + _sessionPane.Padding.Vertical + _sessHeader.Height + _kpiRow.Height +
                  _sessScroll.TotalContentHeight + S(10),
             _ => chromeH + _combosPane.Padding.Vertical + _comboCard.Height + S(10),
         };
@@ -711,6 +779,116 @@ sealed class TacticalHudForm : Form
 
         _liveScroll.SetItems(items);
         FitHeightToActiveTab(forceAutoFit: true);
+    }
+
+    public void RefreshLastMatch()
+    {
+        var snap = _getLastMatch();
+        var cardW = Math.Max(S(580), ClientSize.Width - _lastMatchPane.Padding.Horizontal - Padding.Horizontal);
+        var items = new List<Control>();
+
+        if (snap.Recap is { } recap)
+        {
+            _openReplayBtn.Enabled = recap.MatchId > 0;
+            var ago = snap.UpdatedAtUtc is DateTime dt
+                ? $" · {Math.Max(0, (int)(DateTime.UtcNow - dt).TotalMinutes)}m ago"
+                : "";
+            _lastSub.Text = snap.IsAnalysing
+                ? "New match analysing… (showing previous breakdown)"
+                : $"Last analysed match #{recap.MatchId}{ago}";
+            items.Add(new LastMatchBreakdownPanel(recap, cardW));
+        }
+        else if (snap.IsAnalysing)
+        {
+            _openReplayBtn.Enabled = false;
+            _lastSub.Text = "⏳ Analysing your last match…";
+            items.Add(new LastMatchAnalysingPanel(snap.Opponents, cardW));
+        }
+        else
+        {
+            _openReplayBtn.Enabled = false;
+            _lastSub.Text = "No finished match cached yet";
+            items.Add(new Label
+            {
+                Text = "Finish a match (or click Refresh to pull your most recent analysed match) — your full Grade, Score, Badges, Match Stats, and Habits stay here anytime.",
+                ForeColor = OverlayTheme.TextMuted,
+                MaximumSize = new Size(cardW - 8, 0),
+                AutoSize = true,
+                Padding = new Padding(2, S(12), 2, S(10)),
+            });
+        }
+
+        _lastScroll.SetItems(items);
+        if (_activeTab == 1) FitHeightToActiveTab(forceAutoFit: true);
+    }
+
+    async Task FetchLatestRecapIfNeededAsync(bool force)
+    {
+        if (_loadingLastMatch) return;
+        var snap = _getLastMatch();
+        if (!force && (snap.Recap != null || snap.IsAnalysing)) return;
+        if (string.IsNullOrWhiteSpace(_getConfig().Token)) return;
+
+        _loadingLastMatch = true;
+        _refreshLastBtn.Enabled = false;
+        try
+        {
+            if (snap.PendingMatchId is long pendingId && pendingId > 0)
+            {
+                var r = await _api.GetRecapAsync(pendingId);
+                if (IsDisposed) return;
+                if (string.Equals(r.Status, "done", StringComparison.OrdinalIgnoreCase))
+                {
+                    snap.Recap = r;
+                    snap.IsAnalysing = false;
+                    snap.UpdatedAtUtc = DateTime.UtcNow;
+                }
+                RefreshLastMatch();
+                return;
+            }
+
+            _lastSub.Text = "Loading latest match breakdown…";
+            var sess = await _api.GetSessionAsync();
+            if (IsDisposed) return;
+            var candidate = sess.RecentMatches.FirstOrDefault(m => !string.IsNullOrWhiteSpace(m.Grade))
+                            ?? sess.RecentMatches.FirstOrDefault();
+            if (candidate != null)
+            {
+                var r = await _api.GetRecapAsync(candidate.Id);
+                if (IsDisposed) return;
+                if (string.Equals(r.Status, "done", StringComparison.OrdinalIgnoreCase))
+                {
+                    snap.Recap = r;
+                    snap.IsAnalysing = false;
+                    snap.PendingMatchId = candidate.Id;
+                    snap.UpdatedAtUtc = DateTime.UtcNow;
+                }
+                else
+                {
+                    snap.IsAnalysing = true;
+                    snap.PendingMatchId = candidate.Id;
+                }
+            }
+            RefreshLastMatch();
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed) _lastSub.Text = $"Could not load last match: {ex.Message}";
+        }
+        finally
+        {
+            _loadingLastMatch = false;
+            if (!IsDisposed) _refreshLastBtn.Enabled = true;
+        }
+    }
+
+    void OpenLastMatchReplay()
+    {
+        var recap = _getLastMatch().Recap;
+        if (recap == null || recap.MatchId <= 0) return;
+        var path = string.IsNullOrWhiteSpace(recap.Link) ? $"/match/{recap.MatchId}" : recap.Link!;
+        HideAndRestoreFocus(restoreFocus: false);
+        _onOpenMainPath(path);
     }
 
     async Task RunManualSearchAsync()
@@ -1007,6 +1185,14 @@ sealed class TacticalHudForm : Form
                 {
                     card.ReflowWidth(availW);
                 }
+                else if (c is LastMatchBreakdownPanel lm)
+                {
+                    lm.ReflowWidth(availW);
+                }
+                else if (c is LastMatchAnalysingPanel la)
+                {
+                    la.ReflowWidth(availW);
+                }
                 else if (c is Label lbl)
                 {
                     lbl.MaximumSize = new Size(availW - 4, 0);
@@ -1054,6 +1240,280 @@ sealed class TacticalHudForm : Form
             using var path = OverlayTheme.RoundedRect(new RectangleF(Width - 5, thumbY, 4, thumbH), 2f);
             using var b = new SolidBrush(Color.FromArgb(110, 56, 189, 248));
             e.Graphics.FillPath(b, path);
+        }
+    }
+
+    /// <summary>Full persistent post-match breakdown card rendered in Alt+T -> Last Match tab.</summary>
+    sealed class LastMatchBreakdownPanel : Control
+    {
+        static readonly Font FOutcome = new("Segoe UI", 13.5f, FontStyle.Bold);
+        static readonly Font FGrade = new("Segoe UI", 18.5f, FontStyle.Bold);
+        static readonly Font FStatVal = new("Segoe UI", 11.4f, FontStyle.Bold);
+        static readonly Font FStatLbl = new("Segoe UI", 7.2f, FontStyle.Bold);
+        static readonly Font FPill = new("Segoe UI", 7.9f, FontStyle.Bold);
+        static readonly Font FSub = new("Segoe UI", 8.8f, FontStyle.Regular);
+        static readonly Font FHabit = new("Segoe UI", 8.4f, FontStyle.Bold);
+        static readonly Font FAvatar = new("Segoe UI", 12.5f, FontStyle.Bold);
+
+        readonly RecapResult _r;
+
+        public LastMatchBreakdownPanel(RecapResult recap, int width)
+        {
+            _r = recap;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            DoubleBuffered = true;
+            BackColor = OverlayTheme.BgWindow;
+            Width = width;
+            Height = ComputeHeight(recap, width, DpiScale);
+
+            _ = PortraitCache.PrefetchUrlsAsync([recap.LegendIconUrl, recap.OpponentLegendIconUrl], () =>
+            {
+                if (!IsDisposed && IsHandleCreated)
+                    try { BeginInvoke(Invalidate); } catch { }
+            });
+        }
+
+        float DpiScale => DeviceDpi > 0 ? DeviceDpi / 96f : 1f;
+
+        public void ReflowWidth(int newWidth)
+        {
+            if (newWidth < 300) return;
+            Width = newWidth;
+            Height = ComputeHeight(_r, newWidth, DpiScale);
+            Invalidate();
+        }
+
+        static int ComputeHeight(RecapResult r, int width, float s)
+        {
+            int Px(float v) => (int)Math.Ceiling(v * s);
+            int h = Px(14 + 62); // top pad + hero (52x52 PFP + outcome + grade badge)
+            if (r.Badges.Count > 0) h += Px(34);
+            if (r.Stats != null)
+            {
+                var statCount = CountStats(r.Stats);
+                var rows = Math.Max(1, (statCount + 1) / 2);
+                h += Px(10 + rows * 52);
+            }
+            if (r.TopHabits.Count > 0)
+            {
+                var habitRows = MeasureHabitRows(r.TopHabits, width - Px(32), s);
+                h += Px(24) + habitRows * Px(29);
+            }
+            return h + Px(14);
+        }
+
+        static int CountStats(RecapStats st)
+        {
+            int n = 0;
+            if (st.DamageDealt != null) n++;
+            if (st.DamageTaken != null) n++;
+            if (st.Accuracy != null) n++;
+            if (st.NeutralWinPct != null) n++;
+            if (st.DmgPerOpening != null) n++;
+            if (st.Kos != null || st.Falls != null) n++;
+            return n;
+        }
+
+        static int MeasureHabitRows(List<string> habits, int innerW, float s)
+        {
+            using var bmp = new Bitmap(1, 1);
+            using var g = Graphics.FromImage(bmp);
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            float x = 0;
+            int rows = 1;
+            foreach (var raw in habits.Take(3))
+            {
+                var w = g.MeasureString(OverlayTheme.FriendlyHabit(raw), FHabit).Width + 18f * s;
+                if (x > 0 && x + w > innerW) { rows++; x = 0; }
+                x += w + 6f * s;
+            }
+            return Math.Min(3, rows);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+
+            var s = DpiScale;
+            var grade = string.IsNullOrWhiteSpace(_r.Grade) ? "—" : _r.Grade!;
+            var gradeCol = string.IsNullOrWhiteSpace(_r.Grade) ? OverlayTheme.TextMuted : EsportsCardPanel.GradeColor(grade);
+            var outcomeCol = _r.Won switch { true => OverlayTheme.AccentGreen, false => OverlayTheme.AccentRed, null => OverlayTheme.AccentCyan };
+
+            var bounds = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            using (var path = OverlayTheme.RoundedRect(bounds, 14f * s))
+            using (var bg = new LinearGradientBrush(bounds, OverlayTheme.BgCardTop, OverlayTheme.BgCardBot, LinearGradientMode.Vertical))
+            using (var pen = new Pen(OverlayTheme.BorderSubtle, 1f))
+            {
+                g.FillPath(bg, path);
+                g.DrawPath(pen, path);
+
+                g.SetClip(path);
+                var stripe = new RectangleF(0, 0, 5f * s, Height);
+                using var sb = new LinearGradientBrush(stripe, outcomeCol, gradeCol, LinearGradientMode.Vertical);
+                g.FillRectangle(sb, stripe);
+                g.ResetClip();
+            }
+
+            float left = 18f * s;
+            float right = Width - 16f * s;
+            float innerW = right - left;
+            float y = 14f * s;
+
+            // ---- HERO: 52x52 LEGEND PFP + WIN/LOSS + MATCHUP + GRADE BADGE ----
+            var pfpSize = 52f * s;
+            var pfpRect = new RectangleF(left, y, pfpSize, pfpSize);
+            OverlayTheme.DrawLegendAvatar(g, _r.LegendIconUrl, _r.Legend ?? "BH", pfpRect, 13f * s, gradeCol, outcomeCol, 2.2f * s, FAvatar);
+
+            // Prominent Grade + Score badge on right
+            var gbW = 92f * s;
+            var gbH = 52f * s;
+            var gbRect = new RectangleF(right - gbW, y, gbW, gbH);
+            OverlayTheme.FillRoundedSolid(g, gbRect, 12f * s, Color.FromArgb(34, gradeCol), Color.FromArgb(175, gradeCol), 1.4f);
+            OverlayTheme.DrawCenteredText(g, grade, FGrade, gradeCol, new RectangleF(gbRect.X, gbRect.Y - 2f * s, gbRect.Width, gbRect.Height * 0.66f));
+            var scoreLbl = _r.Score is int sc ? $"{sc} / 1000" : "GRADE";
+            OverlayTheme.DrawCenteredText(g, scoreLbl, FStatLbl, OverlayTheme.TextPrimary, new RectangleF(gbRect.X, gbRect.Y + gbRect.Height * 0.60f, gbRect.Width, gbRect.Height * 0.34f));
+
+            var tx = pfpRect.Right + 13f * s;
+            var tw = Math.Max(60f, gbRect.Left - tx - 10f * s);
+            var outcomeTxt = _r.Won switch { true => "VICTORY", false => "DEFEAT", null => "MATCH COMPLETE" };
+            using (var ob = new SolidBrush(outcomeCol))
+                g.DrawString(outcomeTxt, FOutcome, ob, new RectangleF(tx, y - 1f * s, tw, 25f * s), NoWrap());
+
+            var oppPart = !string.IsNullOrWhiteSpace(_r.OpponentName)
+                ? (!string.IsNullOrWhiteSpace(_r.OpponentLegend) ? $"vs {_r.OpponentName} ({_r.OpponentLegend})" : $"vs {_r.OpponentName}")
+                : "";
+            var line2 = string.Join(" ", new[] { _r.Legend, oppPart }.Where(x => !string.IsNullOrWhiteSpace(x)));
+            using (var l2b = new SolidBrush(OverlayTheme.TextPrimary))
+                g.DrawString(line2, FSub, l2b, new RectangleF(tx, y + 24f * s, tw, 17f * s), NoWrap());
+
+            var line3 = string.Join(" · ", new[] { _r.Map, _r.Mode }.Where(x => !string.IsNullOrWhiteSpace(x)));
+            using (var l3b = new SolidBrush(OverlayTheme.TextMuted))
+                g.DrawString(line3, FStatLbl, l3b, new RectangleF(tx, y + 41f * s, tw, 14f * s), NoWrap());
+
+            y += 64f * s;
+
+            // ---- BADGES ----
+            if (_r.Badges.Count > 0)
+            {
+                float bx = left;
+                float bh = 23f * s;
+                foreach (var badge in _r.Badges.Take(5))
+                {
+                    var bw = g.MeasureString(badge, FPill).Width + 16f * s;
+                    if (bx + bw > right) break;
+                    var br = new RectangleF(bx, y, bw, bh);
+                    OverlayTheme.FillRoundedSolid(g, br, bh / 2.2f, Color.FromArgb(30, OverlayTheme.AccentCyan), Color.FromArgb(125, OverlayTheme.AccentCyan), 1f);
+                    OverlayTheme.DrawCenteredText(g, badge, FPill, OverlayTheme.AccentCyan, br);
+                    bx += bw + 6f * s;
+                }
+                y += 33f * s;
+            }
+
+            // ---- 2-COLUMN MATCH STATS GRID ----
+            if (_r.Stats is { } st)
+            {
+                var tiles = new List<(string Lbl, string Val, Color Col)>();
+                if (st.DamageDealt is int dd) tiles.Add(("DAMAGE DEALT", $"{dd:N0}", OverlayTheme.TextPrimary));
+                if (st.DamageTaken is int dt) tiles.Add(("DAMAGE TAKEN", $"{dt:N0}", OverlayTheme.TextMuted));
+                if (st.Accuracy is double acc) tiles.Add(("ACCURACY", $"{acc:0.0}%", acc >= 42 ? OverlayTheme.AccentGreen : OverlayTheme.AccentCyan));
+                if (st.NeutralWinPct is double nw) tiles.Add(("NEUTRAL WIN %", $"{nw:0.0}%", nw >= 52 ? OverlayTheme.AccentGreen : nw >= 45 ? OverlayTheme.AccentCyan : OverlayTheme.AccentAmber));
+                if (st.DmgPerOpening is double dpo) tiles.Add(("DMG / OPENING", $"{dpo:0.0}", OverlayTheme.AccentPurple));
+                if (st.Kos is int || st.Falls is int) tiles.Add(("KOS · FALLS", $"{st.Kos ?? 0} · {st.Falls ?? 0}", OverlayTheme.TextPrimary));
+
+                var gap = 8f * s;
+                var tileW = (innerW - gap) / 2f;
+                var tileH = 44f * s;
+                for (var i = 0; i < tiles.Count; i++)
+                {
+                    var col = i % 2;
+                    var row = i / 2;
+                    var tr = new RectangleF(left + col * (tileW + gap), y + row * (tileH + gap), tileW, tileH);
+                    OverlayTheme.FillRoundedSolid(g, tr, 10f * s, OverlayTheme.BgInset, Color.FromArgb(34, 58, 100), 1f);
+                    using (var lb = new SolidBrush(OverlayTheme.TextDim))
+                        g.DrawString(tiles[i].Lbl, FStatLbl, lb, tr.X + 12f * s, tr.Y + 6f * s);
+                    using (var vb = new SolidBrush(tiles[i].Col))
+                        g.DrawString(tiles[i].Val, FStatVal, vb, tr.X + 12f * s, tr.Y + 19f * s);
+                }
+                var rowsUsed = (tiles.Count + 1) / 2;
+                y += rowsUsed * (tileH + gap) + 8f * s;
+            }
+
+            // ---- TOP MATCH HABITS ----
+            if (_r.TopHabits.Count > 0)
+            {
+                using (var lb = new SolidBrush(OverlayTheme.TextDim))
+                    g.DrawString("TOP MATCH HABITS", FStatLbl, lb, left, y);
+                y += 18f * s;
+
+                float hx = left;
+                float hy = y;
+                float hh = 24f * s;
+                foreach (var rawH in _r.TopHabits.Take(3))
+                {
+                    var txt = OverlayTheme.FriendlyHabit(rawH);
+                    var hw = Math.Min(innerW, g.MeasureString(txt, FHabit).Width + 18f * s);
+                    if (hx > left && hx + hw > right) { hx = left; hy += 29f * s; }
+                    var hr = new RectangleF(hx, hy, hw, hh);
+                    OverlayTheme.FillRoundedSolid(g, hr, hh / 2.2f, Color.FromArgb(44, 36, 18), Color.FromArgb(148, 116, 42), 1f);
+                    OverlayTheme.DrawCenteredText(g, txt, FHabit, OverlayTheme.AccentAmber, hr);
+                    hx += hw + 6f * s;
+                }
+            }
+        }
+
+        static StringFormat NoWrap() => new() { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+    }
+
+    sealed class LastMatchAnalysingPanel : Control
+    {
+        static readonly Font FHead = new("Segoe UI", 11.2f, FontStyle.Bold);
+        static readonly Font FSub = new("Segoe UI", 8.8f);
+        readonly List<ScoutPlayer> _opps;
+
+        public LastMatchAnalysingPanel(List<ScoutPlayer> opps, int width)
+        {
+            _opps = opps;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            DoubleBuffered = true;
+            BackColor = OverlayTheme.BgWindow;
+            Width = width;
+            Height = (int)Math.Ceiling(106 * DpiScale);
+        }
+
+        float DpiScale => DeviceDpi > 0 ? DeviceDpi / 96f : 1f;
+
+        public void ReflowWidth(int newWidth)
+        {
+            if (newWidth < 300) return;
+            Width = newWidth;
+            Height = (int)Math.Ceiling(106 * DpiScale);
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            var s = DpiScale;
+
+            var bounds = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            OverlayTheme.FillRoundedCard(g, bounds, 14f * s, OverlayTheme.BgCardTop, OverlayTheme.BgCardBot, OverlayTheme.BorderBright);
+
+            var banner = new RectangleF(16f * s, 16f * s, Width - 32f * s, 34f * s);
+            OverlayTheme.FillRoundedSolid(g, banner, 10f * s, Color.FromArgb(20, 40, 74), OverlayTheme.AccentCyan, 1f);
+            OverlayTheme.DrawCenteredText(g, "● Analysing match…", FHead, OverlayTheme.AccentCyan, banner);
+
+            var oppText = _opps.Count > 0
+                ? $"vs {string.Join(" & ", _opps.Select(o => o.Name ?? o.QueryName))} · "
+                : "";
+            using var mb = new SolidBrush(OverlayTheme.TextMuted);
+            g.DrawString(
+                $"{oppText}Your Grade, Score, Badges, Stats & Match Habits will appear here live once analysis finishes.",
+                FSub, mb, new RectangleF(18f * s, 60f * s, Width - 36f * s, 36f * s));
         }
     }
 

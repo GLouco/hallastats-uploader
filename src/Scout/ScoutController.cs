@@ -5,7 +5,7 @@ namespace HallaStatsUploader.Scout;
 ///   - Loading screen auto-scout with 4x 400ms fade-in retries, 2-miss (~0.9s) end trigger for crisp 3s auto-hide,
 ///     and fast 4s gone cooldown reset for back-to-back queues.
 ///   - Post-match podium detection with 8s minimum grace window, 4-consecutive-miss (~2s) hide hysteresis,
-///     10s readable extension when recap completes, and immediate hide on any new LOADING screen.
+///     25s readable extension when recap completes, and immediate hide on any new LOADING screen.
 ///   - Manual Alt+S screen scan and Alt+T manual lookup.
 /// </summary>
 sealed class ScoutController : IDisposable
@@ -14,7 +14,7 @@ sealed class ScoutController : IDisposable
     static readonly TimeSpan SameScreenCooldown = TimeSpan.FromSeconds(45);
     static readonly TimeSpan GoneResetWindow = TimeSpan.FromSeconds(4);
     public static readonly TimeSpan PodiumMinGraceWindow = TimeSpan.FromSeconds(8);
-    public static readonly TimeSpan PodiumRecapExtension = TimeSpan.FromSeconds(10);
+    public static readonly TimeSpan PodiumRecapExtension = TimeSpan.FromSeconds(25);
     public const int PodiumMissThreshold = 4;
     public const int LoadingMissThreshold = 2;
 

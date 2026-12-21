@@ -40,6 +40,7 @@ sealed class TrayApp : ApplicationContext
 
     MeResult? _me;
     SessionResult? _lastSession;
+    readonly LastMatchSnapshot _lastMatch = new();
     MainForm? _main;
     OverlayForm? _overlay;
     TacticalHudForm? _hud;
@@ -161,6 +162,13 @@ sealed class TrayApp : ApplicationContext
         _engine.Changed += () => OnUi(UpdateMenu);
         _engine.ReplayDetected += replayPath => OnUi(() =>
         {
+            _lastMatch.IsAnalysing = true;
+            _lastMatch.Recap = null;
+            _lastMatch.PendingMatchId = null;
+            _lastMatch.Opponents = _scout.LastPlayers.Take(2).ToList();
+            _lastMatch.UpdatedAtUtc = DateTime.UtcNow;
+            if (_hud is { IsDisposed: false }) _hud.RefreshLastMatch();
+
             if (!_cfg.PodiumOverlayEnabled) return;
             if (WindowMonitor.TryGetForegroundBrawlhalla(out _, out var vp))
             {
@@ -170,9 +178,17 @@ sealed class TrayApp : ApplicationContext
         });
         _engine.Uploaded += m => OnUi(() =>
         {
-            if (m.MatchId is long id && !m.Duplicate && (_cfg.RecapNotifications || _cfg.PodiumOverlayEnabled))
+            if (m.MatchId is long id && !m.Duplicate)
             {
-                _recaps.Track(id);
+                _lastMatch.IsAnalysing = true;
+                _lastMatch.PendingMatchId = id;
+                if (_lastMatch.Opponents.Count == 0 && _scout.LastPlayers.Count > 0)
+                    _lastMatch.Opponents = _scout.LastPlayers.Take(2).ToList();
+                _lastMatch.UpdatedAtUtc = DateTime.UtcNow;
+                if (_hud is { IsDisposed: false }) _hud.RefreshLastMatch();
+
+                if (_cfg.RecapNotifications || _cfg.PodiumOverlayEnabled)
+                    _recaps.Track(id);
             }
             else if (_cfg.Notifications)
             {
@@ -182,6 +198,12 @@ sealed class TrayApp : ApplicationContext
         });
         _recaps.RecapReady += recap => OnUi(() =>
         {
+            _lastMatch.Recap = recap;
+            _lastMatch.IsAnalysing = false;
+            _lastMatch.PendingMatchId = recap.MatchId;
+            _lastMatch.UpdatedAtUtc = DateTime.UtcNow;
+            if (_hud is { IsDisposed: false }) _hud.RefreshLastMatch();
+
             if (_podium is { IsVisible: true })
             {
                 _podium.UpdateRecap(recap);
@@ -273,6 +295,7 @@ sealed class TrayApp : ApplicationContext
                 getConfig: () => _cfg,
                 api: _engine.Api,
                 scout: _scout,
+                getLastMatch: () => _lastMatch,
                 onOpenMainPath: path => ShowMain(path),
                 onOpenCodexOverlay: () => ToggleOverlay("/combos?overlay=1"),
                 onOpenQueueOverlay: () => ToggleOverlay("/queue?overlay=1"));
