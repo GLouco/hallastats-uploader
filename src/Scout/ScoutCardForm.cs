@@ -135,7 +135,7 @@ sealed class ScoutCardForm : Form
         ShowWindow(Handle, SW_SHOWNOACTIVATE);
         TopMost = true;
 
-        var capSeconds = Math.Clamp(autoHideSeconds + 20, 12, 60);
+        var capSeconds = Math.Clamp(autoHideSeconds + 25, 20, 45);
         _hideTimer.Interval = capSeconds * 1000;
         _hideTimer.Start();
     }
@@ -144,7 +144,7 @@ sealed class ScoutCardForm : Form
     {
         if (!Visible) return;
         _hideTimer.Stop();
-        var secs = Math.Clamp(autoHideSeconds, 4, 45);
+        var secs = Math.Clamp(autoHideSeconds, 1, 30);
         _hideTimer.Interval = secs * 1000;
         _hideTimer.Start();
     }

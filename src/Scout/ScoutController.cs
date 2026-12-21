@@ -2,8 +2,10 @@ namespace HallaStatsUploader.Scout;
 
 /// <summary>
 /// Orchestrates EAC-safe foreground Brawlhalla monitoring (450ms fast polling with near-0% CPU dark-strip pre-check):
-///   - Loading screen auto-scout with 4x 400ms fade-in retries and fast 4s gone cooldown reset for back-to-back queues.
-///   - Post-match podium detection for click-through left/right wing side-panels (auto-hides immediately when leaving podium).
+///   - Loading screen auto-scout with 4x 400ms fade-in retries, 2-miss (~0.9s) end trigger for crisp 3s auto-hide,
+///     and fast 4s gone cooldown reset for back-to-back queues.
+///   - Post-match podium detection with 8s minimum grace window, 4-consecutive-miss (~2s) hide hysteresis,
+///     10s readable extension when recap completes, and immediate hide on any new LOADING screen.
 ///   - Manual Alt+S screen scan and Alt+T manual lookup.
 /// </summary>
 sealed class ScoutController : IDisposable
@@ -11,8 +13,10 @@ sealed class ScoutController : IDisposable
     static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(450);
     static readonly TimeSpan SameScreenCooldown = TimeSpan.FromSeconds(45);
     static readonly TimeSpan GoneResetWindow = TimeSpan.FromSeconds(4);
-    static readonly TimeSpan LoadingEndedGrace = TimeSpan.FromSeconds(2.0);
-    static readonly TimeSpan PodiumEndedGrace = TimeSpan.FromSeconds(1.4);
+    public static readonly TimeSpan PodiumMinGraceWindow = TimeSpan.FromSeconds(8);
+    public static readonly TimeSpan PodiumRecapExtension = TimeSpan.FromSeconds(10);
+    public const int PodiumMissThreshold = 4;
+    public const int LoadingMissThreshold = 2;
 
     readonly Func<Config> _getConfig;
     readonly Api _api;
@@ -23,9 +27,11 @@ sealed class ScoutController : IDisposable
     DateTime _lastScoutUtc = DateTime.MinValue;
     DateTime _lastLoadingSeenUtc = DateTime.MinValue;
     bool _wasOnLoadingScreen;
+    int _loadingConsecutiveMisses;
 
-    DateTime _lastPodiumSeenUtc = DateTime.MinValue;
+    DateTime _podiumGraceUntilUtc = DateTime.MinValue;
     bool _onPodiumScreen;
+    int _podiumConsecutiveMisses;
     bool _disposed;
 
     public (string? Name, string? Region, int? Elo) SelfInfo => _getSelf();
@@ -37,19 +43,21 @@ sealed class ScoutController : IDisposable
 
     /// <summary>(players, is2v2, viewportRect) when opponents are scouted.</summary>
     public event Action<List<ScoutPlayer>, bool, Rectangle>? OpponentsScouted;
-    /// <summary>Fired once the loading screen transitions away into gameplay so passive cards start auto-hide countdown.</summary>
+    /// <summary>Fired once the loading screen disappears (2 consecutive non-loading polls, ~0.9s) so passive cards start their 3s hide countdown.</summary>
     public event Action? LoadingScreenEnded;
     /// <summary>Fired when Brawlhalla enters the post-match podium screen (viewport, headline).</summary>
     public event Action<Rectangle, string?>? PodiumDetected;
-    /// <summary>Fired when Brawlhalla leaves the podium screen or loses foreground so podium panels hide immediately.</summary>
+    /// <summary>Fired when Brawlhalla leaves the podium screen (after grace + 4 misses) or immediately on a new LOADING screen.</summary>
     public event Action? PodiumEnded;
 
-    public ScoutController(Func<Config> getConfig, Api api, Func<(string? Name, string? Region, int? Elo)> getSelf)
+    public ScoutController(Func<Config> getConfig, Api api, Func<(string? Name, string? Region, int? Elo)> getSelf, bool startTimer = true)
     {
         _getConfig = getConfig;
         _api = api;
         _getSelf = getSelf;
-        _timer = new System.Threading.Timer(_ => _ = TickAsync(), null, TimeSpan.FromSeconds(2), PollInterval);
+        _timer = startTimer
+            ? new System.Threading.Timer(_ => _ = TickAsync(), null, TimeSpan.FromSeconds(2), PollInterval)
+            : new System.Threading.Timer(_ => { }, null, Timeout.Infinite, Timeout.Infinite);
     }
 
     async Task TickAsync()
@@ -60,16 +68,17 @@ sealed class ScoutController : IDisposable
         if (!await _gate.WaitAsync(0)) return;
         try
         {
+            var now = DateTime.UtcNow;
             if (!WindowMonitor.TryGetForegroundBrawlhalla(out _, out var vp))
             {
-                CheckLoadingState(isLoadingNow: false);
-                CheckPodiumState(isPodiumNow: false, vp, null);
+                CheckLoadingState(isLoadingNow: false, now);
+                CheckPodiumState(isPodiumNow: false, vp, null, now, forceHideForLoading: false);
                 return;
             }
 
-            // Single ultra-fast (~0.2ms) top-banner capture + dark-navy pixel pre-check shared by both Loading & Podium detection!
+            // Fast (~0.2ms) top-banner capture + dark-navy pixel pre-check shared by both Loading & Podium detection
             using var headerBmp = ScreenCapture.CaptureRegion(WindowMonitor.NormToPixels(vp, VsDetector.HeaderRoi.X, VsDetector.HeaderRoi.Y, VsDetector.HeaderRoi.W, VsDetector.HeaderRoi.H));
-            var topDark = VsDetector.HasDarkNavyStrip(headerBmp, 0.24);
+            var topDark = VsDetector.HasDarkNavyStrip(headerBmp, 0.22);
             var botDark = false;
             if (!topDark && cfg.AutoScoutEnabled)
             {
@@ -79,31 +88,48 @@ sealed class ScoutController : IDisposable
 
             if (!topDark && !botDark)
             {
-                CheckLoadingState(isLoadingNow: false);
-                CheckPodiumState(isPodiumNow: false, vp, null);
+                CheckLoadingState(isLoadingNow: false, now);
+
+                // While already on the podium, NEVER short-circuit podium detection on !topDark:
+                // emojis/chat/GG animations can alter the top banner, so fall back to action bar + DMG DONE/TAKEN cards!
+                if (cfg.PodiumOverlayEnabled && _onPodiumScreen)
+                {
+                    var pod = await PodiumDetector.AnalyzeLiveViewportAsync(vp, preReadHeaderText: null, headerAlreadyCheckedDark: false, checkStatsFallback: true);
+                    CheckPodiumState(pod.IsPodiumScreen, vp, pod.WinnerHeadline, DateTime.UtcNow, forceHideForLoading: false);
+                }
+                else
+                {
+                    CheckPodiumState(isPodiumNow: false, vp, null, now, forceHideForLoading: false);
+                }
                 return;
             }
 
             // Single OCR pass on the top banner serves BOTH Loading ("LOADING") and Podium ("... WINS!") detection
             var headerText = await NameOcr.ReadRawTextAsync(headerBmp, scale: 2.5f);
 
-            if (cfg.AutoScoutEnabled && VsDetector.IsLoadingHeader(headerText, out var is2v2))
+            if (VsDetector.IsLoadingHeader(headerText, out var is2v2))
             {
-                CheckPodiumState(isPodiumNow: false, vp, null);
-                await HandleLoadingScreenAsync(vp, is2v2, headerText);
+                // Brand-new LOADING screen ALWAYS hides podium wings immediately (bypasses grace window)
+                CheckPodiumState(isPodiumNow: false, vp, null, DateTime.UtcNow, forceHideForLoading: true);
+                if (cfg.AutoScoutEnabled)
+                    await HandleLoadingScreenAsync(vp, is2v2, headerText);
                 return;
             }
 
-            CheckLoadingState(isLoadingNow: false);
+            CheckLoadingState(isLoadingNow: false, DateTime.UtcNow);
 
-            if (cfg.PodiumOverlayEnabled && topDark)
+            if (cfg.PodiumOverlayEnabled)
             {
-                var pod = await PodiumDetector.AnalyzeLiveViewportAsync(vp, preReadHeaderText: headerText, headerAlreadyCheckedDark: true);
-                CheckPodiumState(pod.IsPodiumScreen, vp, pod.WinnerHeadline);
+                var pod = await PodiumDetector.AnalyzeLiveViewportAsync(
+                    vp,
+                    preReadHeaderText: headerText,
+                    headerAlreadyCheckedDark: topDark,
+                    checkStatsFallback: _onPodiumScreen);
+                CheckPodiumState(pod.IsPodiumScreen, vp, pod.WinnerHeadline, DateTime.UtcNow, forceHideForLoading: false);
             }
             else
             {
-                CheckPodiumState(isPodiumNow: false, vp, null);
+                CheckPodiumState(isPodiumNow: false, vp, null, DateTime.UtcNow, forceHideForLoading: false);
             }
         }
         catch (Exception ex)
@@ -121,6 +147,7 @@ sealed class ScoutController : IDisposable
         var now = DateTime.UtcNow;
         _lastLoadingSeenUtc = now;
         _wasOnLoadingScreen = true;
+        _loadingConsecutiveMisses = 0;
 
         if (_lastScoutUtc != DateTime.MinValue && now - _lastScoutUtc < SameScreenCooldown)
             return;
@@ -138,7 +165,6 @@ sealed class ScoutController : IDisposable
             if (attempt < 4)
             {
                 await Task.Delay(400);
-                // Make sure Brawlhalla is still foreground and still on the loading screen before retrying
                 if (!WindowMonitor.TryGetForegroundBrawlhalla(out _, out vp)) return;
                 using var checkBmp = ScreenCapture.CaptureRegion(WindowMonitor.NormToPixels(vp, VsDetector.HeaderRoi.X, VsDetector.HeaderRoi.Y, VsDetector.HeaderRoi.W, VsDetector.HeaderRoi.H));
                 if (!VsDetector.HasDarkNavyStrip(checkBmp, 0.22)) return;
@@ -149,58 +175,108 @@ sealed class ScoutController : IDisposable
         await ExecuteScoutAsync(det.Opponents, det.Is2v2, vp, self);
     }
 
-    void CheckLoadingState(bool isLoadingNow)
+    internal void CheckLoadingState(bool isLoadingNow, DateTime now)
     {
-        if (isLoadingNow) return;
-        var now = DateTime.UtcNow;
-
-        if (_wasOnLoadingScreen && now - _lastLoadingSeenUtc >= LoadingEndedGrace)
+        if (isLoadingNow)
         {
-            _wasOnLoadingScreen = false;
-            LoadingScreenEnded?.Invoke();
+            _lastLoadingSeenUtc = now;
+            _wasOnLoadingScreen = true;
+            _loadingConsecutiveMisses = 0;
+            return;
         }
 
-        // Reset per-match cooldown as soon as the loading screen has been gone for 4 seconds (independent of _wasOnLoadingScreen!)
+        if (_wasOnLoadingScreen)
+        {
+            _loadingConsecutiveMisses++;
+            if (_loadingConsecutiveMisses >= LoadingMissThreshold)
+            {
+                _wasOnLoadingScreen = false;
+                _loadingConsecutiveMisses = 0;
+                LoadingScreenEnded?.Invoke();
+            }
+        }
+
+        // Reset per-match cooldown as soon as the loading screen has been gone for 4 seconds
         if (_lastScoutUtc != DateTime.MinValue && _lastLoadingSeenUtc != DateTime.MinValue && now - _lastLoadingSeenUtc >= GoneResetWindow)
         {
             _lastScoutUtc = DateTime.MinValue;
         }
     }
 
-    void CheckPodiumState(bool isPodiumNow, Rectangle vp, string? headline)
+    internal void CheckPodiumState(bool isPodiumNow, Rectangle vp, string? headline, DateTime now, bool forceHideForLoading)
     {
-        var now = DateTime.UtcNow;
+        if (forceHideForLoading)
+        {
+            if (_onPodiumScreen)
+            {
+                _onPodiumScreen = false;
+                _podiumConsecutiveMisses = 0;
+                _podiumGraceUntilUtc = DateTime.MinValue;
+                Log.Write("podium: hidden immediately for new LOADING screen");
+                PodiumEnded?.Invoke();
+            }
+            return;
+        }
+
         if (isPodiumNow)
         {
-            _lastPodiumSeenUtc = now;
+            _podiumConsecutiveMisses = 0;
             if (!_onPodiumScreen)
             {
                 _onPodiumScreen = true;
-                Log.Write($"podium: detected ({headline ?? "action bar"})");
+                var graceEnd = now + PodiumMinGraceWindow;
+                if (graceEnd > _podiumGraceUntilUtc) _podiumGraceUntilUtc = graceEnd;
+                Log.Write($"podium: detected ({headline ?? "action/stats"}) — 8s grace active");
                 PodiumDetected?.Invoke(vp, headline);
             }
             return;
         }
 
-        if (_onPodiumScreen && now - _lastPodiumSeenUtc >= PodiumEndedGrace)
+        if (!_onPodiumScreen) return;
+
+        // Enforce minimum grace window (8s on open, 10s when recap arrives) so transitions/missed frames never kill it early
+        if (now < _podiumGraceUntilUtc)
+        {
+            _podiumConsecutiveMisses = 0;
+            return;
+        }
+
+        _podiumConsecutiveMisses++;
+        if (_podiumConsecutiveMisses >= PodiumMissThreshold)
         {
             _onPodiumScreen = false;
-            Log.Write("podium: ended");
+            _podiumConsecutiveMisses = 0;
+            _podiumGraceUntilUtc = DateTime.MinValue;
+            Log.Write($"podium: ended after {PodiumMissThreshold} consecutive non-podium polls");
             PodiumEnded?.Invoke();
         }
     }
 
     /// <summary>Called when Engine detects a brand-new .replay written while Brawlhalla is foreground.</summary>
-    public void NotifyReplaySaved(Rectangle viewport16x9)
+    public void NotifyReplaySaved(Rectangle viewport16x9, DateTime? nowOverride = null)
     {
         if (_disposed || !_getConfig().PodiumOverlayEnabled) return;
-        _lastPodiumSeenUtc = DateTime.UtcNow;
+        var now = nowOverride ?? DateTime.UtcNow;
+        _podiumConsecutiveMisses = 0;
+        var graceEnd = now + PodiumMinGraceWindow;
+        if (graceEnd > _podiumGraceUntilUtc) _podiumGraceUntilUtc = graceEnd;
         if (!_onPodiumScreen)
         {
             _onPodiumScreen = true;
-            Log.Write("podium: triggered by newly saved .replay");
+            Log.Write("podium: triggered by newly saved .replay (8s grace active)");
         }
         PodiumDetected?.Invoke(viewport16x9, null);
+    }
+
+    /// <summary>Called when /api/uploader/match/{id}/recap finishes while podium wings are shown: grants a fresh 10s readable window.</summary>
+    public void ExtendPodiumReadableWindow(TimeSpan? duration = null, DateTime? nowOverride = null)
+    {
+        if (_disposed || !_onPodiumScreen) return;
+        var now = nowOverride ?? DateTime.UtcNow;
+        var ext = now + (duration ?? PodiumRecapExtension);
+        if (ext > _podiumGraceUntilUtc) _podiumGraceUntilUtc = ext;
+        _podiumConsecutiveMisses = 0;
+        Log.Write($"podium: extended readable window by {(duration ?? PodiumRecapExtension).TotalSeconds:0}s after recap ready");
     }
 
     /// <summary>Manual Alt+S or HUD button trigger: scans Brawlhalla viewport immediately regardless of cooldown.</summary>

@@ -16,7 +16,7 @@ sealed class PodiumOverlayForm : IDisposable
 {
     readonly PodiumWingWindow _leftWing;
     readonly PodiumWingWindow _rightWing;
-    readonly System.Windows.Forms.Timer _maxHideTimer = new() { Interval = 35_000 };
+    readonly System.Windows.Forms.Timer _maxHideTimer = new() { Interval = 60_000 };
 
     Rectangle _viewport;
     string? _headline;
@@ -55,7 +55,7 @@ sealed class PodiumOverlayForm : IDisposable
         PositionAndShowWings();
 
         _maxHideTimer.Stop();
-        _maxHideTimer.Interval = 35_000;
+        _maxHideTimer.Interval = 60_000;
         _maxHideTimer.Start();
     }
 
@@ -77,7 +77,14 @@ sealed class PodiumOverlayForm : IDisposable
         if (_disposed) return;
         _recap = recap;
         PrefetchPortraits();
-        if (IsVisible) PositionAndShowWings();
+        if (IsVisible)
+        {
+            PositionAndShowWings();
+            // Ensure the player always has ample readable time once Grade/Stats/Habits finish loading
+            _maxHideTimer.Stop();
+            _maxHideTimer.Interval = 30_000;
+            _maxHideTimer.Start();
+        }
     }
 
     public void Hide()

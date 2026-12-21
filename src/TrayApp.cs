@@ -183,7 +183,10 @@ sealed class TrayApp : ApplicationContext
         _recaps.RecapReady += recap => OnUi(() =>
         {
             if (_podium is { IsVisible: true })
+            {
                 _podium.UpdateRecap(recap);
+                _scout.ExtendPodiumReadableWindow(ScoutController.PodiumRecapExtension);
+            }
             if (_cfg.RecapNotifications)
                 _toasts.ShowMatchRecap(recap, (t, b) => _icon.ShowBalloonTip(5000, t, b, ToolTipIcon.Info));
             _ = RefreshMe();

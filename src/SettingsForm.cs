@@ -68,7 +68,7 @@ sealed class SettingsForm : Form
 
         _autoScout = new CheckBox { Text = "Auto-scout Brawlhalla loading screens (EAC-safe local OCR)", AutoSize = true, Checked = cfg.AutoScoutEnabled, Margin = new Padding(3, 8, 3, 2) };
         _podiumOverlay = new CheckBox { Text = "Post-match podium side-panels (live match breakdown & opponent recap)", AutoSize = true, Checked = cfg.PodiumOverlayEnabled, Margin = new Padding(3, 2, 3, 2) };
-        _autoHideSec = new NumericUpDown { Minimum = 4, Maximum = 45, Value = Math.Clamp(cfg.ScoutAutoHideSeconds, 4, 45), Width = 62 };
+        _autoHideSec = new NumericUpDown { Minimum = 1, Maximum = 30, Value = Math.Clamp(cfg.ScoutAutoHideSeconds, 1, 30), Width = 62 };
         _recapToasts = new CheckBox { Text = "Post-match grade recap notifications", AutoSize = true, Checked = cfg.RecapNotifications, Margin = new Padding(3, 4, 3, 2) };
         _autoUpdate = new CheckBox { Text = "Check for updates automatically (SHA-256 verified)", AutoSize = true, Checked = cfg.AutoUpdate, Margin = new Padding(3, 2, 3, 2) };
         _startMin = new CheckBox { Text = "Start minimized in system tray (zero boot WebView2 overhead)", AutoSize = true, Checked = cfg.StartMinimized, Margin = new Padding(3, 2, 3, 4) };

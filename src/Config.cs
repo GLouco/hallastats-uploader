@@ -36,7 +36,8 @@ public sealed class Config
     public string CodexHotkey { get; set; } = "Alt+C";
     public bool AutoScoutEnabled { get; set; } = true;
     public bool PodiumOverlayEnabled { get; set; } = true;
-    public int ScoutAutoHideSeconds { get; set; } = 14;
+    public int ScoutAutoHideSeconds { get; set; } = 3;
+    public bool ScoutAutoHideMigratedV2 { get; set; }
     /// <summary>Legacy v1.0-rc field kept for backward-compatible JSON deserialization.</summary>
     public string OverlayHotkey { get; set; } = "";
     public bool RecapNotifications { get; set; } = true;
@@ -85,6 +86,12 @@ public sealed class Config
             {
                 var c = JsonSerializer.Deserialize<Config>(File.ReadAllText(FilePath), Json) ?? new Config();
                 if (string.IsNullOrWhiteSpace(c.ReplayFolder)) c.ReplayFolder = DefaultReplayFolder();
+                if (!c.ScoutAutoHideMigratedV2)
+                {
+                    if (c.ScoutAutoHideSeconds == 14) c.ScoutAutoHideSeconds = 3;
+                    c.ScoutAutoHideMigratedV2 = true;
+                    try { c.Save(); } catch { }
+                }
                 return c;
             }
         }
