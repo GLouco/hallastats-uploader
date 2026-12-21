@@ -75,6 +75,120 @@ public sealed class RecapStats
     [JsonPropertyName("kos")] public int? Kos { get; set; }
     [JsonPropertyName("falls")] public int? Falls { get; set; }
 }
+public sealed class WeaponStat
+{
+    [JsonPropertyName("weapon")] public string Weapon { get; set; } = "";
+    [JsonPropertyName("name")] public string? Name { get; set; }
+    [JsonPropertyName("damage")] public int Damage { get; set; }
+    [JsonPropertyName("damageDealt")] public int? DamageDealt { get; set; }
+    [JsonPropertyName("accuracy")] public double? Accuracy { get; set; }
+    [JsonPropertyName("kos")] public int Kos { get; set; }
+    [JsonPropertyName("hits")] public int? Hits { get; set; }
+    [JsonPropertyName("uses")] public int? Uses { get; set; }
+    [JsonPropertyName("timeHeldMs")] public int? TimeHeldMs { get; set; }
+    [JsonPropertyName("timeHeld")] public int? TimeHeld { get; set; }
+    [JsonPropertyName("isBest")] public bool IsBest { get; set; }
+
+    [JsonIgnore] public string DisplayName => !string.IsNullOrWhiteSpace(Weapon) ? Weapon : (Name ?? "Weapon");
+    [JsonIgnore] public int EffectiveDamage => DamageDealt ?? Damage;
+    [JsonIgnore] public double? EffectiveAccuracyPct => Accuracy is double a
+        ? (a > 0 && a <= 1.0 ? Math.Round(a * 100.0, 1) : Math.Round(a, 1))
+        : (Uses is int u and > 0 && Hits is int h ? Math.Round((double)h / u * 100.0, 1) : null);
+}
+public sealed class DodgeDirections
+{
+    [JsonPropertyName("spot")] public double? Spot { get; set; }
+    [JsonPropertyName("neutral")] public double? Neutral { get; set; }
+    [JsonPropertyName("up")] public double? Up { get; set; }
+    [JsonPropertyName("upRight")] public double? UpRight { get; set; }
+    [JsonPropertyName("right")] public double? Right { get; set; }
+    [JsonPropertyName("downRight")] public double? DownRight { get; set; }
+    [JsonPropertyName("down")] public double? Down { get; set; }
+    [JsonPropertyName("downLeft")] public double? DownLeft { get; set; }
+    [JsonPropertyName("left")] public double? Left { get; set; }
+    [JsonPropertyName("upLeft")] public double? UpLeft { get; set; }
+    // Relative directional aliases (HallaStats analysis.json uses In / Away / Up and in / Up and away / etc.)
+    [JsonPropertyName("in")] public double? In { get; set; }
+    [JsonPropertyName("away")] public double? Away { get; set; }
+    [JsonPropertyName("upIn")] public double? UpIn { get; set; }
+    [JsonPropertyName("upAway")] public double? UpAway { get; set; }
+    [JsonPropertyName("downIn")] public double? DownIn { get; set; }
+    [JsonPropertyName("downAway")] public double? DownAway { get; set; }
+    [JsonPropertyName("total")] public int? Total { get; set; }
+    [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; set; }
+
+    double ReadExtra(params string[] keys)
+    {
+        if (Extra == null) return 0;
+        foreach (var k in keys)
+        {
+            foreach (var kv in Extra)
+            {
+                if (string.Equals(kv.Key, k, StringComparison.OrdinalIgnoreCase) && kv.Value.ValueKind == JsonValueKind.Number && kv.Value.TryGetDouble(out var v))
+                    return v;
+            }
+        }
+        return 0;
+    }
+
+    public (double Spot, double U, double UR, double R, double DR, double D, double DL, double L, double UL, bool RelativeLabels) ToPercentages()
+    {
+        var hasRel = In != null || Away != null || UpIn != null || UpAway != null || DownIn != null || DownAway != null
+            || ReadExtra("Up and in", "Up and away", "Down and in", "Down and away") > 0;
+
+        double spot = Spot ?? Neutral ?? ReadExtra("spot", "neutral");
+        double u = Up ?? ReadExtra("u", "up");
+        double ur = UpRight ?? UpAway ?? ReadExtra("ur", "up_right", "up-right", "up and away", "up_away", "up-away");
+        double r = Right ?? Away ?? ReadExtra("r", "right", "away");
+        double dr = DownRight ?? DownAway ?? ReadExtra("dr", "down_right", "down-right", "down and away", "down_away", "down-away");
+        double d = Down ?? ReadExtra("d", "down");
+        double dl = DownLeft ?? DownIn ?? ReadExtra("dl", "down_left", "down-left", "down and in", "down_in", "down-in");
+        double l = Left ?? In ?? ReadExtra("l", "left", "in");
+        double ul = UpLeft ?? UpIn ?? ReadExtra("ul", "up_left", "up-left", "up and in", "up_in", "up-in");
+
+        var vals = new[] { spot, u, ur, r, dr, d, dl, l, ul };
+        var sum = vals.Sum();
+        if (sum <= 0) return (0, 0, 0, 0, 0, 0, 0, 0, 0, hasRel);
+
+        // Normalize ratios (0..1) or raw counts to 0..100 percentages
+        if (sum <= 1.05)
+            return (spot * 100, u * 100, ur * 100, r * 100, dr * 100, d * 100, dl * 100, l * 100, ul * 100, hasRel);
+        if (sum > 105 || (Total is int tot && tot > 0 && Math.Abs(sum - tot) <= 2 && sum < 95))
+        {
+            var denom = Total is int t && t > sum ? t : sum;
+            return (spot / denom * 100, u / denom * 100, ur / denom * 100, r / denom * 100, dr / denom * 100, d / denom * 100, dl / denom * 100, l / denom * 100, ul / denom * 100, hasRel);
+        }
+        return (spot, u, ur, r, dr, d, dl, l, ul, hasRel);
+    }
+
+    public bool HasAnyData()
+    {
+        var (s, u, ur, r, dr, d, dl, l, ul, _) = ToPercentages();
+        return s + u + ur + r + dr + d + dl + l + ul > 0.1;
+    }
+}
+public sealed class RecapPlayer
+{
+    [JsonPropertyName("slot")] public int? Slot { get; set; }
+    [JsonPropertyName("name")] public string Name { get; set; } = "";
+    [JsonPropertyName("team")] public int? Team { get; set; }
+    [JsonPropertyName("isSelf")] public bool IsSelf { get; set; }
+    [JsonPropertyName("isMe")] public bool IsMe { get; set; }
+    [JsonPropertyName("isTeammate")] public bool IsTeammate { get; set; }
+    [JsonPropertyName("won")] public bool? Won { get; set; }
+    [JsonPropertyName("legend")] public string? Legend { get; set; }
+    [JsonPropertyName("legendIconUrl")] public string? LegendIconUrl { get; set; }
+    [JsonPropertyName("score")] public int? Score { get; set; }
+    [JsonPropertyName("grade")] public string? Grade { get; set; }
+    [JsonPropertyName("badges")] public List<string> Badges { get; set; } = new();
+    [JsonPropertyName("stats")] public RecapStats? Stats { get; set; }
+    [JsonPropertyName("weaponBreakdown")] public List<WeaponStat> WeaponBreakdown { get; set; } = new();
+    [JsonPropertyName("bestWeapon")] public string? BestWeapon { get; set; }
+    [JsonPropertyName("dodgeDirections")] public DodgeDirections? DodgeDirections { get; set; }
+    [JsonPropertyName("topHabits")] public List<string> TopHabits { get; set; } = new();
+
+    [JsonIgnore] public bool SelfFlag => IsSelf || IsMe;
+}
 public sealed class RecapResult
 {
     [JsonPropertyName("status")] public string Status { get; set; } = "queued";
@@ -92,7 +206,11 @@ public sealed class RecapResult
     [JsonPropertyName("opponentLegend")] public string? OpponentLegend { get; set; }
     [JsonPropertyName("opponentLegendIconUrl")] public string? OpponentLegendIconUrl { get; set; }
     [JsonPropertyName("stats")] public RecapStats? Stats { get; set; }
+    [JsonPropertyName("weaponBreakdown")] public List<WeaponStat> WeaponBreakdown { get; set; } = new();
+    [JsonPropertyName("bestWeapon")] public string? BestWeapon { get; set; }
+    [JsonPropertyName("dodgeDirections")] public DodgeDirections? DodgeDirections { get; set; }
     [JsonPropertyName("topHabits")] public List<string> TopHabits { get; set; } = new();
+    [JsonPropertyName("players")] public List<RecapPlayer> Players { get; set; } = new();
 }
 public sealed class LatestReleaseResult
 {

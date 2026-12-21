@@ -9,6 +9,14 @@ static class Program
     [STAThread]
     static int Main(string[] args)
     {
+        // --test-lastmatch-rich [outDir]: renders rich 4-player 2v2 Last Match panel (Tezca, Kaya, Quitus) + Best Weapon podium wing
+        var tlm = Array.IndexOf(args, "--test-lastmatch-rich");
+        if (tlm >= 0)
+        {
+            var outDir = args.Length > tlm + 1 ? args[tlm + 1] : Config.Home;
+            return TestLastMatchRich(outDir);
+        }
+
         // --test-lifecycle [outJsonPath]: verifies podium grace/hysteresis, recap extension, LOADING override, and 3s passive scout hide
         var tl = Array.IndexOf(args, "--test-lifecycle");
         if (tl >= 0)
@@ -312,5 +320,131 @@ static class Program
         };
         File.WriteAllText(outPath, JsonSerializer.Serialize(report, Config.Json));
         return allOk ? 0 : 2;
+    }
+
+    static int TestLastMatchRich(string outDir)
+    {
+        ApplicationConfiguration.Initialize();
+        Directory.CreateDirectory(outDir);
+
+        var recap = new RecapResult
+        {
+            Status = "done", MatchId = 13535, Link = "/match/13535",
+            Map = "Eternity's End", Mode = "Ranked 2v2",
+            Legend = "Tezca", LegendIconUrl = "https://hallastats.app/legends/tezca.png",
+            Won = true, Score = 613, Grade = "B",
+            OpponentName = "ADIO | Itachi & Quitus", OpponentLegend = "Bödvar",
+            OpponentLegendIconUrl = "https://hallastats.app/legends/bodvar.png",
+            Badges = ["Clutch", "Neutral King", "Unreadable"],
+            BestWeapon = "Battle Boots",
+            Stats = new RecapStats { DamageDealt = 537, DamageTaken = 488, Accuracy = 45.5, NeutralWinPct = 55.1, DmgPerOpening = 19.9, Kos = 1, Falls = 2 },
+            WeaponBreakdown =
+            [
+                new WeaponStat { Weapon = "Battle Boots", Damage = 342, Accuracy = 49.2, Kos = 1, IsBest = true },
+                new WeaponStat { Weapon = "Gauntlets", Damage = 195, Accuracy = 40.4, Kos = 0 },
+            ],
+            DodgeDirections = new DodgeDirections { Spot = 34, In = 22, Away = 14, Up = 11, UpIn = 8, UpAway = 6, Down = 3, DownIn = 2, Total = 29 },
+            TopHabits = ["Dodged after hitstun 52%", "Attacked on landing 42%", "Opened with boots dlight 40%"],
+            Players =
+            [
+                new RecapPlayer
+                {
+                    Slot = 0, Name = "GLouco", Team = 1, IsSelf = true, Won = true,
+                    Legend = "Tezca", LegendIconUrl = "https://hallastats.app/legends/tezca.png",
+                    Score = 613, Grade = "B", Badges = ["Clutch", "Neutral King", "Unreadable"], BestWeapon = "Battle Boots",
+                    Stats = new RecapStats { DamageDealt = 537, DamageTaken = 488, Accuracy = 45.5, NeutralWinPct = 55.1, DmgPerOpening = 19.9, Kos = 1, Falls = 2 },
+                    WeaponBreakdown =
+                    [
+                        new WeaponStat { Weapon = "Battle Boots", Damage = 342, Accuracy = 49.2, Kos = 1, IsBest = true },
+                        new WeaponStat { Weapon = "Gauntlets", Damage = 195, Accuracy = 40.4, Kos = 0 },
+                    ],
+                    DodgeDirections = new DodgeDirections { Spot = 34, In = 22, Away = 14, Up = 11, UpIn = 8, UpAway = 6, Down = 3, DownIn = 2, Total = 29 },
+                    TopHabits = ["Dodged after hitstun 52%", "Attacked on landing 42%", "Opened with boots dlight 40%"],
+                },
+                new RecapPlayer
+                {
+                    Slot = 1, Name = "senju HSZBSQ", Team = 1, IsTeammate = true, Won = true,
+                    Legend = "Kaya", LegendIconUrl = "https://hallastats.app/legends/kaya.png",
+                    Score = 768, Grade = "A", Badges = ["Damage Leader", "KO Machine", "Clean Play"], BestWeapon = "Bow",
+                    Stats = new RecapStats { DamageDealt = 648, DamageTaken = 412, Accuracy = 51.2, NeutralWinPct = 58.4, DmgPerOpening = 23.1, Kos = 4, Falls = 1 },
+                    WeaponBreakdown =
+                    [
+                        new WeaponStat { Weapon = "Bow", Damage = 410, Accuracy = 54.5, Kos = 3, IsBest = true },
+                        new WeaponStat { Weapon = "Spear", Damage = 238, Accuracy = 46.1, Kos = 1 },
+                    ],
+                    DodgeDirections = new DodgeDirections { Spot = 20, UpAway = 28, Away = 19, Up = 14, In = 9, DownAway = 6, Down = 4, Total = 25 },
+                    TopHabits = ["Dodged up-away in hitstun 48%", "Jumped on landing 56%"],
+                },
+                new RecapPlayer
+                {
+                    Slot = 2, Name = "ADIO | Itachi", Team = 2, Won = false,
+                    Legend = "Bödvar", LegendIconUrl = "https://hallastats.app/legends/bodvar.png",
+                    Score = 442, Grade = "C", Badges = ["Neutral King"], BestWeapon = "Hammer",
+                    Stats = new RecapStats { DamageDealt = 461, DamageTaken = 590, Accuracy = 38.4, NeutralWinPct = 44.2, DmgPerOpening = 17.8, Kos = 2, Falls = 3 },
+                    WeaponBreakdown =
+                    [
+                        new WeaponStat { Weapon = "Hammer", Damage = 289, Accuracy = 41.0, Kos = 2, IsBest = true },
+                        new WeaponStat { Weapon = "Sword", Damage = 172, Accuracy = 35.2, Kos = 0 },
+                    ],
+                    DodgeDirections = new DodgeDirections { Spot = 18, In = 31, UpIn = 18, Up = 13, Away = 10, Down = 10, Total = 32 },
+                    TopHabits = ["Dodged inward in hitstun 62%", "Attacked after dodge 48%"],
+                },
+                new RecapPlayer
+                {
+                    Slot = 3, Name = "Quitus", Team = 2, Won = false,
+                    Legend = "Wu Shang", LegendIconUrl = "https://hallastats.app/legends/wushang.png",
+                    Score = 556, Grade = "B", Badges = ["Unreadable"], BestWeapon = "Spear",
+                    Stats = new RecapStats { DamageDealt = 439, DamageTaken = 595, Accuracy = 43.1, NeutralWinPct = 46.9, DmgPerOpening = 18.4, Kos = 1, Falls = 2 },
+                    WeaponBreakdown =
+                    [
+                        new WeaponStat { Weapon = "Spear", Damage = 264, Accuracy = 47.0, Kos = 1, IsBest = true },
+                        new WeaponStat { Weapon = "Gauntlets", Damage = 175, Accuracy = 37.9, Kos = 0 },
+                    ],
+                    DodgeDirections = new DodgeDirections { Spot = 26, Down = 24, Away = 18, Up = 14, In = 10, UpAway = 8, Total = 27 },
+                    TopHabits = ["Spot-dodged in hitstun 54%", "Jumped after hitstun 49%"],
+                },
+            ],
+        };
+
+        var urls = recap.Players.Select(p => p.LegendIconUrl).Append(recap.LegendIconUrl);
+        PortraitCache.PrefetchUrlsAsync(urls).GetAwaiter().GetResult();
+
+        var snap = new LastMatchSnapshot { Recap = recap, IsAnalysing = false, PendingMatchId = recap.MatchId, UpdatedAtUtc = DateTime.UtcNow };
+        var cfg = new Config { Token = "hsu_test" };
+        var api = new Api(() => cfg);
+        using var scout = new ScoutController(() => cfg, api, () => ("GLouco", "EU", 2410), startTimer: false);
+
+        using var panel = new TacticalHudForm.LastMatchBreakdownPanel(recap, 686);
+        void SavePanel(string file)
+        {
+            using var bmp = new Bitmap(panel.Width, panel.Height);
+            panel.DrawToBitmap(bmp, new Rectangle(0, 0, panel.Width, panel.Height));
+            bmp.Save(Path.Combine(outDir, file), System.Drawing.Imaging.ImageFormat.Png);
+        }
+
+        // Player 0 (YOU - Tezca)
+        SavePanel("rich_lastmatch_self.png");
+        var hSelf = panel.Height;
+
+        // Switch to Player 1 (Teammate - Kaya)
+        panel.SelectPlayer(1);
+        SavePanel("rich_lastmatch_teammate.png");
+        var switchedTo1 = panel.SelectedPlayerIndex == 1;
+
+        // Switch to Player 2 (Opponent - ADIO | Itachi)
+        panel.SelectPlayer(2);
+        SavePanel("rich_lastmatch_opp.png");
+        var switchedTo2 = panel.SelectedPlayerIndex == 2;
+
+        // Also render Left Podium Wing with Best Weapon pill
+        using var podium = new PodiumOverlayForm();
+        podium.ShowForPodium(new Rectangle(0, 0, 1920, 1080), "GLOUCO WINS!", [], new SessionResult { SessionWins = 4, SessionLosses = 1, Streak = 3, AvgGrade = "A", Elo = 2410 }, "Alt+T", recap);
+        var (leftBmp, _) = podium.RenderWingsToBitmaps();
+        if (leftBmp != null) { leftBmp.Save(Path.Combine(outDir, "rich_podium_left_bestwep.png"), System.Drawing.Imaging.ImageFormat.Png); leftBmp.Dispose(); }
+        podium.Hide();
+
+        var ok = switchedTo1 && switchedTo2 && hSelf > 300;
+        File.WriteAllText(Path.Combine(outDir, "test-lastmatch-rich.json"), JsonSerializer.Serialize(new { ok, hSelf, switchedTo1, switchedTo2 }, Config.Json));
+        return ok ? 0 : 2;
     }
 }

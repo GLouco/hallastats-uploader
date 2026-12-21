@@ -167,6 +167,16 @@ sealed class PodiumOverlayForm : IDisposable
     static readonly Font FAvatar = new("Segoe UI", 11.5f, FontStyle.Bold);
     static readonly Font FAvatarSm = new("Segoe UI", 9.5f, FontStyle.Bold);
 
+    static string? ResolveBestWeaponLabel(RecapResult r)
+    {
+        if (!string.IsNullOrWhiteSpace(r.BestWeapon)) return r.BestWeapon!.Trim();
+        var top = r.WeaponBreakdown
+            .OrderByDescending(w => w.IsBest ? 1 : 0)
+            .ThenByDescending(w => w.EffectiveDamage)
+            .FirstOrDefault();
+        return top != null && !string.IsNullOrWhiteSpace(top.DisplayName) ? top.DisplayName : null;
+    }
+
     // ---- LEFT WING: YOUR MATCH BREAKDOWN ----
     int MeasureLeftWing(int w, float s)
     {
@@ -175,6 +185,7 @@ sealed class PodiumOverlayForm : IDisposable
         {
             int h = Px(14 + 22 + 60); // top pad + header + hero (PFP + result + grade)
             if (r.Badges.Count > 0) h += Px(54);
+            if (!string.IsNullOrWhiteSpace(ResolveBestWeaponLabel(r))) h += Px(26);
             if (r.Stats != null) h += Px(152);
             if (r.TopHabits.Count > 0) h += Px(20 + Math.Min(3, r.TopHabits.Count) * 28);
             if (_session != null) h += Px(26);
@@ -256,6 +267,18 @@ sealed class PodiumOverlayForm : IDisposable
                     bx += br.Width + 6f * s;
                 }
                 y = by + bh + 10f * s;
+            }
+
+            // Compact 1-line Best Weapon pill (when present)
+            var bestWep = ResolveBestWeaponLabel(recap);
+            if (!string.IsNullOrWhiteSpace(bestWep))
+            {
+                var bwText = $"BEST WEAPON: {bestWep}";
+                var bwW = Math.Min(innerW, g.MeasureString(bwText, FPill).Width + 16f * s);
+                var bwR = new RectangleF(pad, y, bwW, 21f * s);
+                OverlayTheme.FillRoundedSolid(g, bwR, 10f * s, Color.FromArgb(30, OverlayTheme.AccentGreen), Color.FromArgb(140, OverlayTheme.AccentGreen), 1f);
+                OverlayTheme.DrawCenteredText(g, bwText, FPill, OverlayTheme.AccentGreen, bwR);
+                y += 27f * s;
             }
 
             if (recap.Stats is { } st)
@@ -738,9 +761,11 @@ sealed class PodiumOverlayForm : IDisposable
     {
         var bounds = new RectangleF(0.5f, 0.5f, w - 1.5f, h - 1.5f);
         using var path = OverlayTheme.RoundedRect(bounds, 14f * s);
-        using var bg = new LinearGradientBrush(bounds, OverlayTheme.BgCardTop, OverlayTheme.BgCardBot, LinearGradientMode.Vertical);
+        using var bg = new LinearGradientBrush(bounds, OverlayTheme.BgCardTop, OverlayTheme.BgWindowBot, LinearGradientMode.Vertical);
         using var border = new Pen(OverlayTheme.BorderBright, 1.2f);
         g.FillPath(bg, path);
+        using var sheen = new Pen(OverlayTheme.InnerSheen, 1f);
+        g.DrawLine(sheen, bounds.Left + 14f * s, bounds.Top + 4f * s, bounds.Right - 14f * s, bounds.Top + 4f * s);
         g.DrawPath(border, path);
 
         g.SetClip(path);

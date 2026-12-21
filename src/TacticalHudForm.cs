@@ -126,14 +126,14 @@ sealed class TacticalHudForm : Form
         var s = DpiScale;
         int Px(float v) => (int)Math.Round(v * s);
 
-        MinimumSize = new Size(Px(640), Px(340));
-        Size = new Size(Px(700), Px(420));
+        MinimumSize = new Size(Px(660), Px(340));
+        Size = new Size(Px(720), Px(440));
 
         // ---- TOP HEADER ----
         _header = new Panel
         {
             Dock = DockStyle.Top,
-            Height = Px(48),
+            Height = Px(50),
             BackColor = OverlayTheme.BgHeader,
             Padding = new Padding(Px(14), 0, Px(10), 0),
             Cursor = Cursors.SizeAll,
@@ -141,7 +141,11 @@ sealed class TacticalHudForm : Form
         _header.MouseDown += DragStart;
         _header.Paint += (_, e) =>
         {
-            using var pen = new Pen(OverlayTheme.BorderSubtle);
+            using var bg = new LinearGradientBrush(_header.ClientRectangle, Color.FromArgb(14, 33, 70), OverlayTheme.BgHeader, LinearGradientMode.Vertical);
+            e.Graphics.FillRectangle(bg, _header.ClientRectangle);
+            using var topAccent = new LinearGradientBrush(new Rectangle(0, 0, _header.Width, 2), OverlayTheme.AccentCyan, OverlayTheme.AccentAqua, LinearGradientMode.Horizontal);
+            e.Graphics.FillRectangle(topAccent, 0, 0, _header.Width, 2);
+            using var pen = new Pen(OverlayTheme.BorderSubtle, 1.2f);
             e.Graphics.DrawLine(pen, 0, _header.Height - 1, _header.Width, _header.Height - 1);
         };
 
@@ -149,24 +153,25 @@ sealed class TacticalHudForm : Form
         {
             Text = "HALLASTATS",
             ForeColor = OverlayTheme.AccentCyan,
-            Font = new Font("Segoe UI", 10.2f, FontStyle.Bold),
+            BackColor = Color.Transparent,
+            Font = new Font("Segoe UI", 10.4f, FontStyle.Bold),
             AutoSize = true,
-            Location = new Point(Px(14), Px(14)),
+            Location = new Point(Px(14), Px(15)),
             Cursor = Cursors.SizeAll,
         };
         brand.MouseDown += DragStart;
 
         var tabsFlow = new FlowLayoutPanel
         {
-            Location = new Point(Px(120), Px(9)),
+            Location = new Point(Px(122), Px(10)),
             AutoSize = true,
             WrapContents = false,
             BackColor = Color.Transparent,
         };
-        _tabLive = MakeTabBtn("Live Match", Px(90), Px(30), () => SelectTab(0));
-        _tabLastMatch = MakeTabBtn("Last Match", Px(90), Px(30), () => SelectTab(1));
-        _tabSession = MakeTabBtn("Session", Px(74), Px(30), () => SelectTab(2));
-        _tabCombos = MakeTabBtn("Combos", Px(74), Px(30), () => SelectTab(3));
+        _tabLive = MakeTabBtn("LIVE MATCH", Px(94), Px(31), () => SelectTab(0));
+        _tabLastMatch = MakeTabBtn("LAST MATCH", Px(96), Px(31), () => SelectTab(1));
+        _tabSession = MakeTabBtn("SESSION", Px(78), Px(31), () => SelectTab(2));
+        _tabCombos = MakeTabBtn("COMBOS", Px(78), Px(31), () => SelectTab(3));
         tabsFlow.Controls.AddRange([_tabLive, _tabLastMatch, _tabSession, _tabCombos]);
 
         var rightBtns = new FlowLayoutPanel
@@ -174,11 +179,11 @@ sealed class TacticalHudForm : Form
             Dock = DockStyle.Right,
             AutoSize = true,
             WrapContents = false,
-            Padding = new Padding(0, Px(9), 0, 0),
+            Padding = new Padding(0, Px(10), 0, 0),
             BackColor = Color.Transparent,
         };
-        var fullBtn = MakeMiniBtn("Full App", Px(78), Px(29), () => { HideAndRestoreFocus(restoreFocus: false); _onOpenMainPath("/"); });
-        var closeBtn = MakeMiniBtn("×", Px(30), Px(29), () => HideAndRestoreFocus());
+        var fullBtn = MakeMiniBtn("FULL APP", Px(82), Px(30), () => { HideAndRestoreFocus(restoreFocus: false); _onOpenMainPath("/"); });
+        var closeBtn = MakeMiniBtn("×", Px(30), Px(30), () => HideAndRestoreFocus());
         rightBtns.Controls.AddRange([fullBtn, closeBtn]);
 
         _header.Controls.Add(rightBtns);
@@ -202,8 +207,8 @@ sealed class TacticalHudForm : Form
                 _ = RunManualSearchAsync();
             }
         };
-        _searchBtn = MakeAccentBtn("Scout", Px(76), Px(32), () => _ = RunManualSearchAsync());
-        _scanBtn = MakeMiniBtn("Scout Screen (Alt+S)", Px(156), Px(32), () => _ = RunScreenScanAsync());
+        _searchBtn = MakeAccentBtn("SCOUT", Px(80), Px(33), () => _ = RunManualSearchAsync());
+        _scanBtn = MakeMiniBtn("SCOUT SCREEN (Alt+S)", Px(162), Px(33), () => _ = RunScreenScanAsync());
         _searchBar.Controls.AddRange([_searchBoxWrap, _searchBtn, _scanBtn]);
 
         _liveStatus = new Label
@@ -246,9 +251,9 @@ sealed class TacticalHudForm : Form
             AutoSize = true,
             Location = new Point(0, Px(7)),
         };
-        _openReplayBtn = MakeAccentBtn("Full 2D Replay ↗", Px(144), Px(29), OpenLastMatchReplay);
+        _openReplayBtn = MakeAccentBtn("FULL 2D REPLAY ↗", Px(152), Px(31), OpenLastMatchReplay);
         _openReplayBtn.Enabled = false;
-        _refreshLastBtn = MakeMiniBtn("↻ Refresh", Px(84), Px(29), () => _ = FetchLatestRecapIfNeededAsync(force: true));
+        _refreshLastBtn = MakeMiniBtn("↻ REFRESH", Px(90), Px(31), () => _ = FetchLatestRecapIfNeededAsync(force: true));
         var lastBtns = new FlowLayoutPanel
         {
             Dock = DockStyle.Right,
@@ -478,12 +483,12 @@ sealed class TacticalHudForm : Form
             Text = text,
             Size = new Size(w, h),
             CornerRadius = 9f,
-            FillColor = Color.FromArgb(18, 30, 56),
-            HoverFillColor = Color.FromArgb(26, 44, 80),
+            FillColor = OverlayTheme.BgCardMid,
+            HoverFillColor = Color.FromArgb(24, 56, 114),
             BorderColor = OverlayTheme.BorderSubtle,
             HoverBorderColor = OverlayTheme.AccentCyan,
             ForeColor = OverlayTheme.TextMuted,
-            Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
+            Font = new Font("Segoe UI", 8.2f, FontStyle.Bold),
             Margin = new Padding(0, 0, 6, 0),
         };
         b.Click += (_, _) => onClick();
@@ -497,12 +502,12 @@ sealed class TacticalHudForm : Form
             Text = text,
             Size = new Size(w, h),
             CornerRadius = 9f,
-            FillColor = Color.FromArgb(22, 36, 66),
-            HoverFillColor = Color.FromArgb(32, 54, 96),
+            FillColor = OverlayTheme.BgCardMid,
+            HoverFillColor = Color.FromArgb(24, 56, 114),
             BorderColor = OverlayTheme.BorderSubtle,
             HoverBorderColor = OverlayTheme.AccentCyan,
             ForeColor = OverlayTheme.TextPrimary,
-            Font = new Font("Segoe UI", 8.4f, FontStyle.Bold),
+            Font = new Font("Segoe UI", 8.0f, FontStyle.Bold),
             Margin = new Padding(5, 0, 0, 0),
         };
         b.Click += (_, _) => onClick();
@@ -516,12 +521,13 @@ sealed class TacticalHudForm : Form
             Text = text,
             Size = new Size(w, h),
             CornerRadius = 9f,
+            PrimaryBevel = true,
             FillColor = OverlayTheme.AccentCyan,
-            HoverFillColor = Color.FromArgb(80, 226, 248),
-            BorderColor = OverlayTheme.AccentCyan,
-            HoverBorderColor = Color.FromArgb(140, 238, 255),
-            ForeColor = Color.FromArgb(6, 16, 30),
-            Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
+            HoverFillColor = Color.FromArgb(95, 234, 248),
+            BorderColor = OverlayTheme.InkShadow,
+            HoverBorderColor = OverlayTheme.AccentAqua,
+            ForeColor = Color.FromArgb(4, 19, 28),
+            Font = new Font("Segoe UI", 8.4f, FontStyle.Bold),
         };
         b.Click += (_, _) => onClick();
         return b;
@@ -682,10 +688,11 @@ sealed class TacticalHudForm : Form
 
     static void StyleTab(RoundedButton b, bool active)
     {
-        b.FillColor = active ? OverlayTheme.AccentCyan : Color.FromArgb(18, 30, 56);
-        b.HoverFillColor = active ? Color.FromArgb(72, 224, 246) : Color.FromArgb(26, 44, 80);
-        b.BorderColor = active ? OverlayTheme.AccentCyan : OverlayTheme.BorderSubtle;
-        b.ForeColor = active ? Color.FromArgb(6, 16, 30) : OverlayTheme.TextMuted;
+        b.PrimaryBevel = active;
+        b.FillColor = active ? OverlayTheme.AccentCyan : OverlayTheme.BgCardMid;
+        b.HoverFillColor = active ? Color.FromArgb(95, 234, 248) : Color.FromArgb(24, 56, 114);
+        b.BorderColor = active ? OverlayTheme.InkShadow : OverlayTheme.BorderSubtle;
+        b.ForeColor = active ? Color.FromArgb(4, 19, 28) : OverlayTheme.TextMuted;
         b.Invalidate();
     }
 
@@ -796,7 +803,11 @@ sealed class TacticalHudForm : Form
             _lastSub.Text = snap.IsAnalysing
                 ? "New match analysing… (showing previous breakdown)"
                 : $"Last analysed match #{recap.MatchId}{ago}";
-            items.Add(new LastMatchBreakdownPanel(recap, cardW));
+            items.Add(new LastMatchBreakdownPanel(recap, cardW, () =>
+            {
+                _lastScroll.ReflowChildren();
+                if (_activeTab == 1) FitHeightToActiveTab(forceAutoFit: true);
+            }));
         }
         else if (snap.IsAnalysing)
         {
@@ -1243,34 +1254,120 @@ sealed class TacticalHudForm : Form
         }
     }
 
-    /// <summary>Full persistent post-match breakdown card rendered in Alt+T -> Last Match tab.</summary>
-    sealed class LastMatchBreakdownPanel : Control
+    /// <summary>
+    /// Full persistent post-match breakdown card rendered in Alt+T -> LAST MATCH tab.
+    /// Features All-Player Switcher Pills (team-colored, 1-click player switching), Hero PFP/Grade/Badges,
+    /// 6-tile Match Stats grid, Weapon Performance bars + BEST WEAPON badge, 8-Way + Spot Native Dodge Compass,
+    /// and Top Match Habits — styled in HallaStats' Valhalla Midnight Navy palette.
+    /// </summary>
+    internal sealed class LastMatchBreakdownPanel : Control
     {
         static readonly Font FOutcome = new("Segoe UI", 13.5f, FontStyle.Bold);
         static readonly Font FGrade = new("Segoe UI", 18.5f, FontStyle.Bold);
-        static readonly Font FStatVal = new("Segoe UI", 11.4f, FontStyle.Bold);
-        static readonly Font FStatLbl = new("Segoe UI", 7.2f, FontStyle.Bold);
-        static readonly Font FPill = new("Segoe UI", 7.9f, FontStyle.Bold);
+        static readonly Font FStatVal = new("Segoe UI", 11.2f, FontStyle.Bold);
+        static readonly Font FStatLbl = new("Segoe UI", 7.1f, FontStyle.Bold);
+        static readonly Font FSecHead = new("Segoe UI", 7.4f, FontStyle.Bold);
+        static readonly Font FPill = new("Segoe UI", 7.8f, FontStyle.Bold);
         static readonly Font FSub = new("Segoe UI", 8.8f, FontStyle.Regular);
-        static readonly Font FHabit = new("Segoe UI", 8.4f, FontStyle.Bold);
+        static readonly Font FHabit = new("Segoe UI", 8.3f, FontStyle.Bold);
         static readonly Font FAvatar = new("Segoe UI", 12.5f, FontStyle.Bold);
+        static readonly Font FWepName = new("Segoe UI", 8.9f, FontStyle.Bold);
+        static readonly Font FCompassDir = new("Segoe UI", 6.6f, FontStyle.Bold);
+        static readonly Font FCompassPct = new("Segoe UI", 6.4f, FontStyle.Bold);
+        static readonly Font FCompassSpot = new("Segoe UI", 7.4f, FontStyle.Bold);
 
         readonly RecapResult _r;
+        readonly List<RecapPlayer> _players;
+        readonly Action? _onHeightChanged;
+        readonly List<(int Index, RectangleF Rect)> _pillHits = new();
+        int _selectedIdx;
+        int _hoverIdx = -1;
 
-        public LastMatchBreakdownPanel(RecapResult recap, int width)
+        public int SelectedPlayerIndex => _selectedIdx;
+
+        public LastMatchBreakdownPanel(RecapResult recap, int width, Action? onHeightChanged = null)
         {
             _r = recap;
+            _onHeightChanged = onHeightChanged;
+            _players = BuildPlayerList(recap);
+            _selectedIdx = Math.Max(0, _players.FindIndex(p => p.SelfFlag));
+
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             DoubleBuffered = true;
             BackColor = OverlayTheme.BgWindow;
             Width = width;
-            Height = ComputeHeight(recap, width, DpiScale);
+            Height = ComputeHeight(width, DpiScale);
 
-            _ = PortraitCache.PrefetchUrlsAsync([recap.LegendIconUrl, recap.OpponentLegendIconUrl], () =>
+            var allUrls = _players.Select(p => p.LegendIconUrl).Append(recap.LegendIconUrl).Append(recap.OpponentLegendIconUrl);
+            _ = PortraitCache.PrefetchUrlsAsync(allUrls, () =>
             {
                 if (!IsDisposed && IsHandleCreated)
                     try { BeginInvoke(Invalidate); } catch { }
             });
+        }
+
+        static List<RecapPlayer> BuildPlayerList(RecapResult r)
+        {
+            if (r.Players.Count > 0)
+            {
+                // Keep self first, then teammates, then opponents
+                var self = r.Players.FirstOrDefault(p => p.SelfFlag);
+                var selfTeam = self?.Team;
+                return r.Players
+                    .OrderBy(p => p.SelfFlag ? 0 : (p.IsTeammate || (selfTeam != null && p.Team == selfTeam)) ? 1 : 2)
+                    .ThenBy(p => p.Slot ?? 99)
+                    .ToList();
+            }
+
+            return
+            [
+                new RecapPlayer
+                {
+                    Name = "You",
+                    IsSelf = true,
+                    Won = r.Won,
+                    Legend = r.Legend,
+                    LegendIconUrl = r.LegendIconUrl,
+                    Score = r.Score,
+                    Grade = r.Grade,
+                    Badges = r.Badges,
+                    Stats = r.Stats,
+                    WeaponBreakdown = r.WeaponBreakdown,
+                    BestWeapon = r.BestWeapon,
+                    DodgeDirections = r.DodgeDirections,
+                    TopHabits = r.TopHabits,
+                },
+            ];
+        }
+
+        RecapPlayer ActivePlayer => _players[Math.Clamp(_selectedIdx, 0, _players.Count - 1)];
+
+        bool IsAllied(RecapPlayer p)
+        {
+            if (p.SelfFlag || p.IsTeammate) return true;
+            var self = _players.FirstOrDefault(x => x.SelfFlag);
+            return self?.Team != null && p.Team != null && p.Team == self.Team;
+        }
+
+        string FormatPlayerPill(RecapPlayer p)
+        {
+            var prefix = p.SelfFlag ? "YOU" : IsAllied(p) ? "Teammate" : null;
+            var nameOrLeg = p.SelfFlag
+                ? (string.IsNullOrWhiteSpace(p.Legend) ? (string.IsNullOrWhiteSpace(p.Name) ? "You" : p.Name) : p.Legend!)
+                : IsAllied(p)
+                    ? (!string.IsNullOrWhiteSpace(p.Legend) ? p.Legend! : p.Name)
+                    : (string.IsNullOrWhiteSpace(p.Name) ? (p.Legend ?? "Opponent") : p.Name);
+            var core = prefix != null ? $"{prefix} · {nameOrLeg}" : nameOrLeg;
+            return !string.IsNullOrWhiteSpace(p.Grade) ? $"{core} ({p.Grade})" : core;
+        }
+
+        public void SelectPlayer(int idx)
+        {
+            if (idx < 0 || idx >= _players.Count || idx == _selectedIdx) return;
+            _selectedIdx = idx;
+            Height = ComputeHeight(Width, DpiScale);
+            Invalidate();
+            _onHeightChanged?.Invoke();
         }
 
         float DpiScale => DeviceDpi > 0 ? DeviceDpi / 96f : 1f;
@@ -1279,27 +1376,94 @@ sealed class TacticalHudForm : Form
         {
             if (newWidth < 300) return;
             Width = newWidth;
-            Height = ComputeHeight(_r, newWidth, DpiScale);
+            Height = ComputeHeight(newWidth, DpiScale);
             Invalidate();
         }
 
-        static int ComputeHeight(RecapResult r, int width, float s)
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            var hit = -1;
+            foreach (var (idx, rect) in _pillHits)
+            {
+                if (rect.Contains(e.Location)) { hit = idx; break; }
+            }
+            if (hit != _hoverIdx)
+            {
+                _hoverIdx = hit;
+                Cursor = hit >= 0 ? Cursors.Hand : Cursors.Default;
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (_hoverIdx != -1) { _hoverIdx = -1; Cursor = Cursors.Default; Invalidate(); }
+        }
+
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            base.OnMouseClick(e);
+            if (e.Button != MouseButtons.Left) return;
+            foreach (var (idx, rect) in _pillHits)
+            {
+                if (rect.Contains(e.Location))
+                {
+                    SelectPlayer(idx);
+                    return;
+                }
+            }
+        }
+
+        int ComputeHeight(int width, float s)
         {
             int Px(float v) => (int)Math.Ceiling(v * s);
-            int h = Px(14 + 62); // top pad + hero (52x52 PFP + outcome + grade badge)
-            if (r.Badges.Count > 0) h += Px(34);
-            if (r.Stats != null)
+            var p = ActivePlayer;
+            int h = Px(14); // top pad
+
+            if (_players.Count > 1)
             {
-                var statCount = CountStats(r.Stats);
-                var rows = Math.Max(1, (statCount + 1) / 2);
-                h += Px(10 + rows * 52);
+                var pillRows = MeasurePlayerPillRows(width - Px(34), s);
+                h += pillRows * Px(29) + Px(8);
             }
-            if (r.TopHabits.Count > 0)
+
+            h += Px(64); // hero (52x52 PFP + outcome + grade badge)
+            if (p.Badges.Count > 0) h += Px(33);
+            if (p.Stats != null)
             {
-                var habitRows = MeasureHabitRows(r.TopHabits, width - Px(32), s);
+                var statCount = CountStats(p.Stats);
+                var rows = Math.Max(1, (statCount + 1) / 2);
+                h += Px(8 + rows * 52);
+            }
+
+            var hasWeapons = p.WeaponBreakdown.Count > 0 || !string.IsNullOrWhiteSpace(p.BestWeapon);
+            var hasDodge = p.DodgeDirections != null && p.DodgeDirections.HasAnyData();
+            if (hasWeapons || hasDodge)
+                h += Px(166); // 2-column Weapon Performance + 8-Way Dodge Compass row
+
+            if (p.TopHabits.Count > 0)
+            {
+                var habitRows = MeasureHabitRows(p.TopHabits, width - Px(34), s);
                 h += Px(24) + habitRows * Px(29);
             }
             return h + Px(14);
+        }
+
+        int MeasurePlayerPillRows(int innerW, float s)
+        {
+            using var bmp = new Bitmap(1, 1);
+            using var g = Graphics.FromImage(bmp);
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            float x = 0;
+            int rows = 1;
+            foreach (var p in _players)
+            {
+                var w = g.MeasureString(FormatPlayerPill(p), FPill).Width + 18f * s;
+                if (x > 0 && x + w > innerW) { rows++; x = 0; }
+                x += w + 6f * s;
+            }
+            return Math.Min(3, rows);
         }
 
         static int CountStats(RecapStats st)
@@ -1338,16 +1502,20 @@ sealed class TacticalHudForm : Form
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
 
             var s = DpiScale;
-            var grade = string.IsNullOrWhiteSpace(_r.Grade) ? "—" : _r.Grade!;
-            var gradeCol = string.IsNullOrWhiteSpace(_r.Grade) ? OverlayTheme.TextMuted : EsportsCardPanel.GradeColor(grade);
-            var outcomeCol = _r.Won switch { true => OverlayTheme.AccentGreen, false => OverlayTheme.AccentRed, null => OverlayTheme.AccentCyan };
+            var p = ActivePlayer;
+            var won = p.Won ?? (IsAllied(p) ? _r.Won : (_r.Won.HasValue ? !_r.Won.Value : (bool?)null));
+            var grade = string.IsNullOrWhiteSpace(p.Grade) ? "—" : p.Grade!;
+            var gradeCol = string.IsNullOrWhiteSpace(p.Grade) ? OverlayTheme.TextMuted : EsportsCardPanel.GradeColor(grade);
+            var outcomeCol = won switch { true => OverlayTheme.AccentGreen, false => OverlayTheme.AccentRed, null => OverlayTheme.AccentCyan };
 
             var bounds = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
             using (var path = OverlayTheme.RoundedRect(bounds, 14f * s))
             using (var bg = new LinearGradientBrush(bounds, OverlayTheme.BgCardTop, OverlayTheme.BgCardBot, LinearGradientMode.Vertical))
-            using (var pen = new Pen(OverlayTheme.BorderSubtle, 1f))
+            using (var pen = new Pen(OverlayTheme.BorderSubtle, 1.1f))
             {
                 g.FillPath(bg, path);
+                using var sheen = new Pen(OverlayTheme.InnerSheen, 1f);
+                g.DrawLine(sheen, bounds.Left + 14f * s, bounds.Top + 1.2f, bounds.Right - 14f * s, bounds.Top + 1.2f);
                 g.DrawPath(pen, path);
 
                 g.SetClip(path);
@@ -1360,32 +1528,78 @@ sealed class TacticalHudForm : Form
             float left = 18f * s;
             float right = Width - 16f * s;
             float innerW = right - left;
-            float y = 14f * s;
+            float y = 13f * s;
+
+            // ---- ALL-PLAYER SWITCHER PILLS (when match has multiple players) ----
+            _pillHits.Clear();
+            if (_players.Count > 1)
+            {
+                float px = left;
+                float py = y;
+                float ph = 24f * s;
+                for (var i = 0; i < _players.Count; i++)
+                {
+                    var pl = _players[i];
+                    var label = FormatPlayerPill(pl);
+                    var pw = Math.Min(innerW, g.MeasureString(label, FPill).Width + 18f * s);
+                    if (px > left && px + pw > right) { px = left; py += 29f * s; }
+                    var pr = new RectangleF(px, py, pw, ph);
+                    _pillHits.Add((i, pr));
+
+                    var allied = IsAllied(pl);
+                    var teamCol = allied ? OverlayTheme.AccentCyan : OverlayTheme.AccentRed;
+                    var selected = i == _selectedIdx;
+                    var hovered = i == _hoverIdx;
+
+                    var fill = selected
+                        ? teamCol
+                        : hovered
+                            ? Color.FromArgb(52, teamCol)
+                            : Color.FromArgb(24, teamCol);
+                    var border = selected ? OverlayTheme.InkShadow : Color.FromArgb(hovered ? 210 : 120, teamCol);
+                    var fg = selected ? Color.FromArgb(4, 19, 28) : (allied ? OverlayTheme.AccentCyan : OverlayTheme.AccentRed);
+
+                    OverlayTheme.FillRoundedSolid(g, pr, ph / 2.1f, fill, border, selected ? 1.2f : 1f);
+                    OverlayTheme.DrawCenteredText(g, label, FPill, fg, pr);
+                    px += pw + 6f * s;
+                }
+                y = py + ph + 10f * s;
+            }
 
             // ---- HERO: 52x52 LEGEND PFP + WIN/LOSS + MATCHUP + GRADE BADGE ----
             var pfpSize = 52f * s;
             var pfpRect = new RectangleF(left, y, pfpSize, pfpSize);
-            OverlayTheme.DrawLegendAvatar(g, _r.LegendIconUrl, _r.Legend ?? "BH", pfpRect, 13f * s, gradeCol, outcomeCol, 2.2f * s, FAvatar);
+            OverlayTheme.DrawLegendAvatar(g, p.LegendIconUrl, p.Legend ?? p.Name, pfpRect, 13f * s, gradeCol, outcomeCol, 2.2f * s, FAvatar);
 
-            // Prominent Grade + Score badge on right
-            var gbW = 92f * s;
+            var gbW = 94f * s;
             var gbH = 52f * s;
             var gbRect = new RectangleF(right - gbW, y, gbW, gbH);
-            OverlayTheme.FillRoundedSolid(g, gbRect, 12f * s, Color.FromArgb(34, gradeCol), Color.FromArgb(175, gradeCol), 1.4f);
+            OverlayTheme.FillRoundedSolid(g, gbRect, 12f * s, Color.FromArgb(34, gradeCol), Color.FromArgb(180, gradeCol), 1.4f);
             OverlayTheme.DrawCenteredText(g, grade, FGrade, gradeCol, new RectangleF(gbRect.X, gbRect.Y - 2f * s, gbRect.Width, gbRect.Height * 0.66f));
-            var scoreLbl = _r.Score is int sc ? $"{sc} / 1000" : "GRADE";
+            var scoreLbl = p.Score is int sc ? $"{sc} / 1000" : "GRADE";
             OverlayTheme.DrawCenteredText(g, scoreLbl, FStatLbl, OverlayTheme.TextPrimary, new RectangleF(gbRect.X, gbRect.Y + gbRect.Height * 0.60f, gbRect.Width, gbRect.Height * 0.34f));
 
             var tx = pfpRect.Right + 13f * s;
             var tw = Math.Max(60f, gbRect.Left - tx - 10f * s);
-            var outcomeTxt = _r.Won switch { true => "VICTORY", false => "DEFEAT", null => "MATCH COMPLETE" };
+            var outcomeTxt = p.SelfFlag
+                ? (won switch { true => "VICTORY", false => "DEFEAT", null => "MATCH COMPLETE" })
+                : $"{(string.IsNullOrWhiteSpace(p.Name) ? "PLAYER" : p.Name.ToUpperInvariant())} · {(won == true ? "WIN" : won == false ? "LOSS" : "MATCH")}";
             using (var ob = new SolidBrush(outcomeCol))
                 g.DrawString(outcomeTxt, FOutcome, ob, new RectangleF(tx, y - 1f * s, tw, 25f * s), NoWrap());
 
-            var oppPart = !string.IsNullOrWhiteSpace(_r.OpponentName)
-                ? (!string.IsNullOrWhiteSpace(_r.OpponentLegend) ? $"vs {_r.OpponentName} ({_r.OpponentLegend})" : $"vs {_r.OpponentName}")
-                : "";
-            var line2 = string.Join(" ", new[] { _r.Legend, oppPart }.Where(x => !string.IsNullOrWhiteSpace(x)));
+            string line2;
+            if (p.SelfFlag)
+            {
+                var oppPart = !string.IsNullOrWhiteSpace(_r.OpponentName)
+                    ? (!string.IsNullOrWhiteSpace(_r.OpponentLegend) ? $"vs {_r.OpponentName} ({_r.OpponentLegend})" : $"vs {_r.OpponentName}")
+                    : "";
+                line2 = string.Join(" ", new[] { p.Legend, oppPart }.Where(x => !string.IsNullOrWhiteSpace(x)));
+            }
+            else
+            {
+                var role = IsAllied(p) ? "Teammate" : "Opponent";
+                line2 = string.Join(" · ", new[] { role, p.Legend }.Where(x => !string.IsNullOrWhiteSpace(x)));
+            }
             using (var l2b = new SolidBrush(OverlayTheme.TextPrimary))
                 g.DrawString(line2, FSub, l2b, new RectangleF(tx, y + 24f * s, tw, 17f * s), NoWrap());
 
@@ -1396,16 +1610,16 @@ sealed class TacticalHudForm : Form
             y += 64f * s;
 
             // ---- BADGES ----
-            if (_r.Badges.Count > 0)
+            if (p.Badges.Count > 0)
             {
                 float bx = left;
                 float bh = 23f * s;
-                foreach (var badge in _r.Badges.Take(5))
+                foreach (var badge in p.Badges.Take(5))
                 {
                     var bw = g.MeasureString(badge, FPill).Width + 16f * s;
                     if (bx + bw > right) break;
                     var br = new RectangleF(bx, y, bw, bh);
-                    OverlayTheme.FillRoundedSolid(g, br, bh / 2.2f, Color.FromArgb(30, OverlayTheme.AccentCyan), Color.FromArgb(125, OverlayTheme.AccentCyan), 1f);
+                    OverlayTheme.FillRoundedSolid(g, br, bh / 2.2f, Color.FromArgb(30, OverlayTheme.AccentCyan), Color.FromArgb(130, OverlayTheme.AccentCyan), 1f);
                     OverlayTheme.DrawCenteredText(g, badge, FPill, OverlayTheme.AccentCyan, br);
                     bx += bw + 6f * s;
                 }
@@ -1413,13 +1627,13 @@ sealed class TacticalHudForm : Form
             }
 
             // ---- 2-COLUMN MATCH STATS GRID ----
-            if (_r.Stats is { } st)
+            if (p.Stats is { } st)
             {
                 var tiles = new List<(string Lbl, string Val, Color Col)>();
                 if (st.DamageDealt is int dd) tiles.Add(("DAMAGE DEALT", $"{dd:N0}", OverlayTheme.TextPrimary));
                 if (st.DamageTaken is int dt) tiles.Add(("DAMAGE TAKEN", $"{dt:N0}", OverlayTheme.TextMuted));
                 if (st.Accuracy is double acc) tiles.Add(("ACCURACY", $"{acc:0.0}%", acc >= 42 ? OverlayTheme.AccentGreen : OverlayTheme.AccentCyan));
-                if (st.NeutralWinPct is double nw) tiles.Add(("NEUTRAL WIN %", $"{nw:0.0}%", nw >= 52 ? OverlayTheme.AccentGreen : nw >= 45 ? OverlayTheme.AccentCyan : OverlayTheme.AccentAmber));
+                if (st.NeutralWinPct is double nw) tiles.Add(("NEUTRAL WIN %", $"{nw:0.0}%", nw >= 52 ? OverlayTheme.AccentGreen : nw >= 45 ? OverlayTheme.AccentCyan : OverlayTheme.AccentGold));
                 if (st.DmgPerOpening is double dpo) tiles.Add(("DMG / OPENING", $"{dpo:0.0}", OverlayTheme.AccentPurple));
                 if (st.Kos is int || st.Falls is int) tiles.Add(("KOS · FALLS", $"{st.Kos ?? 0} · {st.Falls ?? 0}", OverlayTheme.TextPrimary));
 
@@ -1431,7 +1645,7 @@ sealed class TacticalHudForm : Form
                     var col = i % 2;
                     var row = i / 2;
                     var tr = new RectangleF(left + col * (tileW + gap), y + row * (tileH + gap), tileW, tileH);
-                    OverlayTheme.FillRoundedSolid(g, tr, 10f * s, OverlayTheme.BgInset, Color.FromArgb(34, 58, 100), 1f);
+                    OverlayTheme.FillRoundedSolid(g, tr, 10f * s, OverlayTheme.BgInset, OverlayTheme.BorderSubtle, 1f);
                     using (var lb = new SolidBrush(OverlayTheme.TextDim))
                         g.DrawString(tiles[i].Lbl, FStatLbl, lb, tr.X + 12f * s, tr.Y + 6f * s);
                     using (var vb = new SolidBrush(tiles[i].Col))
@@ -1441,27 +1655,269 @@ sealed class TacticalHudForm : Form
                 y += rowsUsed * (tileH + gap) + 8f * s;
             }
 
+            // ---- 2-COLUMN VISUAL ROW: WEAPON PERFORMANCE + NATIVE 8-WAY DODGE COMPASS ----
+            var hasWeapons = p.WeaponBreakdown.Count > 0 || !string.IsNullOrWhiteSpace(p.BestWeapon);
+            var hasDodge = p.DodgeDirections != null && p.DodgeDirections.HasAnyData();
+            if (hasWeapons || hasDodge)
+            {
+                var colGap = 10f * s;
+                var panelH = 156f * s;
+                var halfW = (innerW - colGap) / 2f;
+                var wepRect = new RectangleF(left, y, halfW, panelH);
+                var dodgeRect = new RectangleF(left + halfW + colGap, y, halfW, panelH);
+
+                DrawWeaponPerformancePanel(g, p, wepRect, s);
+                DrawDodgeCompassPanel(g, p.DodgeDirections, dodgeRect, s);
+                y += panelH + 10f * s;
+            }
+
             // ---- TOP MATCH HABITS ----
-            if (_r.TopHabits.Count > 0)
+            if (p.TopHabits.Count > 0)
             {
                 using (var lb = new SolidBrush(OverlayTheme.TextDim))
-                    g.DrawString("TOP MATCH HABITS", FStatLbl, lb, left, y);
+                    g.DrawString("TOP MATCH HABITS", FSecHead, lb, left, y);
                 y += 18f * s;
 
                 float hx = left;
                 float hy = y;
                 float hh = 24f * s;
-                foreach (var rawH in _r.TopHabits.Take(3))
+                foreach (var rawH in p.TopHabits.Take(3))
                 {
                     var txt = OverlayTheme.FriendlyHabit(rawH);
                     var hw = Math.Min(innerW, g.MeasureString(txt, FHabit).Width + 18f * s);
                     if (hx > left && hx + hw > right) { hx = left; hy += 29f * s; }
                     var hr = new RectangleF(hx, hy, hw, hh);
-                    OverlayTheme.FillRoundedSolid(g, hr, hh / 2.2f, Color.FromArgb(44, 36, 18), Color.FromArgb(148, 116, 42), 1f);
-                    OverlayTheme.DrawCenteredText(g, txt, FHabit, OverlayTheme.AccentAmber, hr);
+                    OverlayTheme.FillRoundedSolid(g, hr, hh / 2.2f, Color.FromArgb(46, 38, 18), Color.FromArgb(165, 130, 48), 1f);
+                    OverlayTheme.DrawCenteredText(g, txt, FHabit, OverlayTheme.AccentGold, hr);
                     hx += hw + 6f * s;
                 }
             }
+        }
+
+        static void DrawWeaponPerformancePanel(Graphics g, RecapPlayer p, RectangleF r, float s)
+        {
+            OverlayTheme.FillRoundedSolid(g, r, 11f * s, OverlayTheme.BgInset, OverlayTheme.BorderSubtle, 1f);
+            float x0 = r.X + 12f * s;
+            float xr = r.Right - 12f * s;
+            float w = xr - x0;
+            float y = r.Y + 10f * s;
+
+            using (var hb = new SolidBrush(OverlayTheme.AccentCyan))
+                g.DrawString("WEAPON PERFORMANCE", FSecHead, hb, x0, y);
+
+            // Pick top 2 non-unarmed weapons (or include unarmed if <2)
+            var ordered = p.WeaponBreakdown
+                .OrderByDescending(wp => wp.IsBest ? 1 : 0)
+                .ThenByDescending(wp => wp.EffectiveDamage)
+                .ToList();
+            var mainTwo = ordered.Where(wp => !wp.DisplayName.Equals("Unarmed", StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
+            if (mainTwo.Count < 2)
+                mainTwo = ordered.Take(2).ToList();
+
+            var bestName = !string.IsNullOrWhiteSpace(p.BestWeapon)
+                ? p.BestWeapon!
+                : mainTwo.FirstOrDefault()?.DisplayName;
+
+            if (!string.IsNullOrWhiteSpace(bestName))
+            {
+                var bwW = g.MeasureString("BEST WEAPON", FCompassDir).Width + 12f * s;
+                var bwR = new RectangleF(xr - bwW, y - 2f * s, bwW, 17f * s);
+                OverlayTheme.FillRoundedSolid(g, bwR, 8f * s, Color.FromArgb(34, OverlayTheme.AccentGreen), Color.FromArgb(150, OverlayTheme.AccentGreen), 1f);
+                OverlayTheme.DrawCenteredText(g, "BEST WEAPON", FCompassDir, OverlayTheme.AccentGreen, bwR);
+            }
+
+            y += 24f * s;
+
+            if (mainTwo.Count == 0)
+            {
+                using var mb = new SolidBrush(OverlayTheme.TextMuted);
+                g.DrawString(!string.IsNullOrWhiteSpace(bestName) ? $"Best weapon: {bestName}" : "No weapon breakdown stored for this match.", FSub, mb, new RectangleF(x0, y + 18f * s, w, 40f * s));
+                return;
+            }
+
+            var maxDmg = Math.Max(1, mainTwo.Max(wp => wp.EffectiveDamage));
+            for (var i = 0; i < mainTwo.Count; i++)
+            {
+                var wp = mainTwo[i];
+                var isBest = wp.IsBest || (!string.IsNullOrWhiteSpace(bestName) && string.Equals(wp.DisplayName, bestName, StringComparison.OrdinalIgnoreCase)) || (i == 0 && string.IsNullOrWhiteSpace(bestName));
+
+                // Row header: Weapon Name (left) + dmg · acc · KOs (right)
+                var metrics = new List<string> { $"{wp.EffectiveDamage:N0} dmg" };
+                if (wp.EffectiveAccuracyPct is double acc) metrics.Add($"{acc:0}% acc");
+                if (wp.Kos > 0) metrics.Add($"{wp.Kos} KO");
+                var metricStr = string.Join(" · ", metrics);
+                var mw = g.MeasureString(metricStr, FPill).Width + 4f * s;
+
+                using (var nb = new SolidBrush(isBest ? OverlayTheme.TextPrimary : OverlayTheme.TextMuted))
+                    g.DrawString((isBest ? "★ " : "") + wp.DisplayName, FWepName, nb, new RectangleF(x0, y, Math.Max(40f, w - mw - 4f * s), 18f * s), NoWrap());
+
+                using (var mbs = new SolidBrush(isBest ? OverlayTheme.AccentGreen : OverlayTheme.TextMuted))
+                using (var msf = new StringFormat { Alignment = StringAlignment.Far, FormatFlags = StringFormatFlags.NoWrap })
+                    g.DrawString(metricStr, FPill, mbs, new RectangleF(x0, y + 2f * s, w, 16f * s), msf);
+
+                y += 21f * s;
+
+                // Damage bar
+                var barH = 9f * s;
+                var trackR = new RectangleF(x0, y, w, barH);
+                OverlayTheme.FillRoundedSolid(g, trackR, barH / 2f, Color.FromArgb(16, 36, 74), Color.FromArgb(26, 56, 112), 1f);
+                var ratio = Math.Clamp(wp.EffectiveDamage / (float)maxDmg, 0.08f, 1f);
+                var fillR = new RectangleF(x0, y, Math.Max(10f * s, w * ratio), barH);
+                using (var fp = OverlayTheme.RoundedRect(fillR, barH / 2f))
+                using (var fb = new LinearGradientBrush(
+                    fillR,
+                    isBest ? OverlayTheme.AccentCyan : Color.FromArgb(56, 130, 214),
+                    isBest ? OverlayTheme.AccentGreen : Color.FromArgb(40, 96, 178),
+                    LinearGradientMode.Horizontal))
+                {
+                    g.FillPath(fb, fp);
+                }
+
+                y += 14f * s;
+
+                // Secondary accuracy micro-bar + label
+                if (wp.EffectiveAccuracyPct is double accPct)
+                {
+                    var accLbl = $"Accuracy {accPct:0.0}%";
+                    using var ab = new SolidBrush(OverlayTheme.TextDim);
+                    g.DrawString(accLbl, FCompassDir, ab, x0, y);
+
+                    var miniX = x0 + 82f * s;
+                    var miniW = Math.Max(30f * s, xr - miniX);
+                    var miniR = new RectangleF(miniX, y + 4f * s, miniW, 4.5f * s);
+                    using (var mp = OverlayTheme.RoundedRect(miniR, 2.2f * s))
+                    using (var mb2 = new SolidBrush(Color.FromArgb(18, 38, 76)))
+                        g.FillPath(mb2, mp);
+                    var afW = Math.Max(5f * s, miniW * (float)Math.Clamp(accPct / 100.0, 0.0, 1.0));
+                    using (var afp = OverlayTheme.RoundedRect(new RectangleF(miniR.X, miniR.Y, afW, miniR.Height), 2.2f * s))
+                    using (var afb = new SolidBrush(accPct >= 45 ? OverlayTheme.AccentGold : OverlayTheme.AccentCyan))
+                        g.FillPath(afb, afp);
+                }
+
+                y += 22f * s;
+            }
+        }
+
+        static void DrawDodgeCompassPanel(Graphics g, DodgeDirections? dd, RectangleF r, float s)
+        {
+            OverlayTheme.FillRoundedSolid(g, r, 11f * s, OverlayTheme.BgInset, OverlayTheme.BorderSubtle, 1f);
+            float x0 = r.X + 12f * s;
+            float xr = r.Right - 12f * s;
+            float w = xr - x0;
+            float y = r.Y + 10f * s;
+
+            using (var hb = new SolidBrush(OverlayTheme.AccentCyan))
+                g.DrawString("DODGE DIRECTIONS", FSecHead, hb, x0, y);
+
+            if (dd == null || !dd.HasAnyData())
+            {
+                using var mb = new SolidBrush(OverlayTheme.TextMuted);
+                g.DrawString("No dodge direction data stored for this match.", FSub, mb, new RectangleF(x0, y + 36f * s, w, 40f * s));
+                return;
+            }
+
+            if (dd.Total is int tot and > 0)
+            {
+                using var tb = new SolidBrush(OverlayTheme.TextDim);
+                using var tsf = new StringFormat { Alignment = StringAlignment.Far, FormatFlags = StringFormatFlags.NoWrap };
+                g.DrawString($"{tot} dodges", FCompassDir, tb, new RectangleF(x0, y, w, 14f * s), tsf);
+            }
+
+            var (spot, u, ur, rt, dr, d, dl, lt, ul, rel) = dd.ToPercentages();
+            var entries = new (string Short, string Full, double Pct, double AngleDeg)[]
+            {
+                ("U",  "Up",                        u,  -90),
+                ("UR", rel ? "Up-Away" : "UR",      ur, -45),
+                ("R",  rel ? "Away" : "R",          rt,   0),
+                ("DR", rel ? "Down-Away" : "DR",    dr,  45),
+                ("D",  "Down",                      d,   90),
+                ("DL", rel ? "Down-In" : "DL",      dl, 135),
+                ("L",  rel ? "In" : "L",            lt, 180),
+                ("UL", rel ? "Up-In" : "UL",        ul, 225),
+            };
+
+            var maxPct = Math.Max(1.0, Math.Max(spot, entries.Max(e => e.Pct)));
+
+            // Compass center & geometry
+            var cx = r.X + r.Width / 2f;
+            var cy = r.Y + 80f * s;
+            var ringR = 40f * s;
+            var nodeR = 13.5f * s;
+            var spotR = 18.5f * s;
+
+            // Faint radar circle & spokes
+            using (var radarPen = new Pen(Color.FromArgb(95, 36, 78, 152), 1f))
+            {
+                g.DrawEllipse(radarPen, cx - ringR, cy - ringR, ringR * 2f, ringR * 2f);
+                foreach (var ent in entries)
+                {
+                    var rad = ent.AngleDeg * Math.PI / 180.0;
+                    var ex = cx + (float)(Math.Cos(rad) * (ringR - nodeR * 0.4f));
+                    var ey = cy + (float)(Math.Sin(rad) * (ringR - nodeR * 0.4f));
+                    g.DrawLine(radarPen, cx, cy, ex, ey);
+                }
+            }
+
+            // 8 outer directional nodes
+            foreach (var ent in entries)
+            {
+                var rad = ent.AngleDeg * Math.PI / 180.0;
+                var nx = cx + (float)(Math.Cos(rad) * ringR);
+                var ny = cy + (float)(Math.Sin(rad) * ringR);
+                var nr = new RectangleF(nx - nodeR, ny - nodeR, nodeR * 2f, nodeR * 2f);
+                var heat = (float)Math.Clamp(ent.Pct / maxPct, 0.0, 1.0);
+                var isTop = ent.Pct >= maxPct - 0.5 && ent.Pct > 0;
+                var (fill, border, fg) = CompassHeatColors(heat, isTop);
+
+                using (var fb = new SolidBrush(fill)) g.FillEllipse(fb, nr);
+                using (var bp = new Pen(border, isTop ? 1.5f : 1f)) g.DrawEllipse(bp, nr);
+
+                if (ent.Pct >= 1.0)
+                {
+                    OverlayTheme.DrawCenteredText(g, ent.Short, FCompassDir, fg, new RectangleF(nr.X, nr.Y + 1.5f * s, nr.Width, nr.Height * 0.48f));
+                    OverlayTheme.DrawCenteredText(g, $"{Math.Round(ent.Pct)}%", FCompassPct, fg, new RectangleF(nr.X, nr.Y + nr.Height * 0.46f, nr.Width, nr.Height * 0.48f));
+                }
+                else
+                {
+                    OverlayTheme.DrawCenteredText(g, ent.Short, FCompassDir, OverlayTheme.TextDim, nr);
+                }
+            }
+
+            // Center SPOT circle
+            var spotRect = new RectangleF(cx - spotR, cy - spotR, spotR * 2f, spotR * 2f);
+            var spotHeat = (float)Math.Clamp(spot / maxPct, 0.0, 1.0);
+            var spotTop = spot >= maxPct - 0.5 && spot > 0;
+            var (sFill, sBorder, sFg) = CompassHeatColors(spotHeat, spotTop);
+            using (var sfb = new SolidBrush(sFill)) g.FillEllipse(sfb, spotRect);
+            using (var sbp = new Pen(sBorder, spotTop ? 1.8f : 1.2f)) g.DrawEllipse(sbp, spotRect);
+            OverlayTheme.DrawCenteredText(g, "SPOT", FCompassDir, sFg, new RectangleF(spotRect.X, spotRect.Y + 4f * s, spotRect.Width, spotRect.Height * 0.42f));
+            OverlayTheme.DrawCenteredText(g, $"{Math.Round(spot)}%", FCompassSpot, sFg, new RectangleF(spotRect.X, spotRect.Y + spotRect.Height * 0.44f, spotRect.Width, spotRect.Height * 0.45f));
+
+            // Top-2 summary underneath compass
+            var ranked = entries.Select(e => (Name: e.Full, Pct: e.Pct))
+                .Append((Name: "Spot", Pct: spot))
+                .Where(x => x.Pct >= 1.0)
+                .OrderByDescending(x => x.Pct)
+                .Take(2)
+                .Select(x => $"{x.Name} {Math.Round(x.Pct)}%")
+                .ToList();
+            if (ranked.Count > 0)
+            {
+                var summary = $"Most used: {string.Join(" · ", ranked)}";
+                var sumRect = new RectangleF(x0, r.Bottom - 20f * s, w, 15f * s);
+                OverlayTheme.DrawCenteredText(g, summary, FPill, OverlayTheme.AccentGold, sumRect);
+            }
+        }
+
+        static (Color Fill, Color Border, Color Fg) CompassHeatColors(float heat, bool isTop)
+        {
+            if (isTop && heat > 0.15f)
+                return (OverlayTheme.AccentGold, Color.FromArgb(255, 240, 175), Color.FromArgb(12, 22, 42));
+            if (heat >= 0.55f)
+                return (OverlayTheme.AccentCyan, Color.FromArgb(150, 240, 255), Color.FromArgb(6, 18, 34));
+            if (heat >= 0.22f)
+                return (Color.FromArgb(24, 78, 134), OverlayTheme.AccentCyan, OverlayTheme.TextPrimary);
+            return (Color.FromArgb(13, 30, 64), OverlayTheme.BorderSubtle, OverlayTheme.TextMuted);
         }
 
         static StringFormat NoWrap() => new() { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };

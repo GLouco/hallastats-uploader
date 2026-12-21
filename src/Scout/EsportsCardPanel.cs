@@ -162,9 +162,11 @@ sealed class EsportsCardPanel : Control
         var bounds = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
         using (var cardPath = OverlayTheme.RoundedRect(bounds, 14f * s))
         using (var bg = new LinearGradientBrush(bounds, OverlayTheme.BgCardTop, OverlayTheme.BgCardBot, LinearGradientMode.Vertical))
-        using (var border = new Pen(OverlayTheme.BorderSubtle, 1f))
+        using (var border = new Pen(OverlayTheme.BorderSubtle, 1.1f))
         {
             g.FillPath(bg, cardPath);
+            using var sheen = new Pen(OverlayTheme.InnerSheen, 1f);
+            g.DrawLine(sheen, bounds.Left + 14f * s, bounds.Top + 1.2f, bounds.Right - 14f * s, bounds.Top + 1.2f);
             g.DrawPath(border, cardPath);
 
             g.SetClip(cardPath);
@@ -243,7 +245,7 @@ sealed class EsportsCardPanel : Control
         var stripY = topY + 28f * s;
         var stripH = 44f * s;
         var stripRect = new RectangleF(contentLeft, stripY, right - contentLeft, stripH);
-        OverlayTheme.FillRoundedSolid(g, stripRect, 10f * s, OverlayTheme.BgInset, Color.FromArgb(34, 58, 100), 1f);
+        OverlayTheme.FillRoundedSolid(g, stripRect, 10f * s, OverlayTheme.BgInset, OverlayTheme.BorderSubtle, 1f);
 
         float sx = stripRect.Left + 11f * s;
         if (_p.Elo is int elo)

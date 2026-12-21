@@ -49,6 +49,7 @@ sealed class ScoutCardForm : Form
         Paint += (_, e) =>
         {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            OverlayTheme.FillWindowBackdrop(e.Graphics, ClientRectangle);
             var s = DeviceDpi > 0 ? DeviceDpi / 96f : 1f;
             using var path = OverlayTheme.RoundedRect(new RectangleF(0.75f, 0.75f, Width - 1.5f, Height - 1.5f), 10f * s);
             using var pen = new Pen(OverlayTheme.BorderBright, 1.2f);
