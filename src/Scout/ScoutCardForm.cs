@@ -5,7 +5,7 @@ namespace HallaStatsUploader.Scout;
 /// <summary>
 /// Passive, 100% click-through, non-focus-stealing Valorant-Tracker-style esports cards shown over Brawlhalla's loading screen.
 /// Uses WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT so it NEVER steals focus or intercepts clicks,
-/// and tightly auto-fits height to card content (side-by-side in 2v2).
+/// scales cleanly with PerMonitorV2 DPI (1080p/1440p/4K), and tightly auto-fits height to card content.
 /// </summary>
 sealed class ScoutCardForm : Form
 {
@@ -37,9 +37,9 @@ sealed class ScoutCardForm : Form
         _footer = new Label
         {
             Dock = DockStyle.Bottom,
-            Height = 18,
+            Height = 20,
             ForeColor = Color.FromArgb(124, 146, 184),
-            Font = new Font("Segoe UI", 7.6f, FontStyle.Bold),
+            Font = new Font("Segoe UI", 7.8f, FontStyle.Bold),
             TextAlign = ContentAlignment.MiddleCenter,
             Text = "HALLASTATS LIVE SCOUT · Alt+T Tactical HUD · Click-through",
         };
@@ -84,18 +84,25 @@ sealed class ScoutCardForm : Form
         if (players.Count == 0) return;
 
         _hideTimer.Stop();
+        var s = DeviceDpi > 0 ? DeviceDpi / 96f : 1f;
+        int Px(float logical) => (int)Math.Round(logical * s);
+
         _cardsHost.SuspendLayout();
         foreach (Control old in _cardsHost.Controls) old.Dispose();
         _cardsHost.Controls.Clear();
 
         var count = Math.Min(2, players.Count);
-        var cardW = count == 1 ? 500 : 445;
-        const int gap = 10;
-        var maxH = 0;
+        var target = viewport16x9.Width >= 640 ? viewport16x9 : Screen.PrimaryScreen!.WorkingArea;
+        var gap = Px(10);
+        var pad = Px(16);
+        var idealCardW = count == 1 ? Px(580) : Px(500);
+        var maxCardW = (target.Width - pad - gap * (count - 1) - Px(32)) / count;
+        var cardW = Math.Clamp(idealCardW, Px(380), Math.Max(Px(380), maxCardW));
 
+        var maxH = 0;
         for (var i = 0; i < count; i++)
         {
-            var card = new EsportsCardPanel(players[i], cardW, onOpenProfile: null)
+            var card = new EsportsCardPanel(players[i], cardW, showInlineStakes: true, onOpenProfile: null)
             {
                 Location = new Point(i * (cardW + gap), 0),
             };
@@ -103,18 +110,15 @@ sealed class ScoutCardForm : Form
             _cardsHost.Controls.Add(card);
         }
 
-        // Uniform height across side-by-side 2v2 cards
         foreach (Control c in _cardsHost.Controls) c.Height = maxH;
         _cardsHost.ResumeLayout();
 
-        var totalW = count * cardW + (count - 1) * gap + 16;
-        var totalH = maxH + 30;
+        var totalW = count * cardW + (count - 1) * gap + Padding.Horizontal;
+        var totalH = maxH + _footer.Height + Padding.Vertical + 4;
         Size = new Size(totalW, totalH);
 
-        // Dock cleanly near the bottom-center of the Brawlhalla viewport
-        var target = viewport16x9.Width >= 640 ? viewport16x9 : Screen.PrimaryScreen!.WorkingArea;
         var x = target.Left + (target.Width - totalW) / 2;
-        var y = target.Bottom - totalH - 24;
+        var y = target.Bottom - totalH - Px(24);
         Location = new Point(Math.Max(target.Left + 8, x), Math.Max(target.Top + 8, y));
 
         var hk = string.IsNullOrWhiteSpace(hudHotkey) ? "Alt+T" : hudHotkey;

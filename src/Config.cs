@@ -10,6 +10,7 @@ public sealed class WindowRect
     public int Width { get; set; }
     public int Height { get; set; }
     public bool Maximized { get; set; }
+    public bool UserSized { get; set; }
 }
 
 /// <summary>Settings + local state in %APPDATA%\HallaStatsUploader (override with HALLASTATS_UPLOADER_HOME for tests).</summary>
