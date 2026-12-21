@@ -9,6 +9,14 @@ static class Program
     [STAThread]
     static int Main(string[] args)
     {
+        // --test-v3-visuals [outDir]: captures all 4 v3 overlay states (podium left/right Gold 4, HUD live normal+short, HUD last w/ 0-dmg weapon)
+        var tv3 = Array.IndexOf(args, "--test-v3-visuals");
+        if (tv3 >= 0)
+        {
+            var outDir = args.Length > tv3 + 1 ? args[tv3 + 1] : Config.Home;
+            return TestV3Visuals(outDir);
+        }
+
         // --test-lastmatch-rich [outDir]: renders rich 4-player 2v2 Last Match panel (Tezca, Kaya, Quitus) + Best Weapon podium wing
         var tlm = Array.IndexOf(args, "--test-lastmatch-rich");
         if (tlm >= 0)
@@ -446,5 +454,159 @@ static class Program
         var ok = switchedTo1 && switchedTo2 && hSelf > 300;
         File.WriteAllText(Path.Combine(outDir, "test-lastmatch-rich.json"), JsonSerializer.Serialize(new { ok, hSelf, switchedTo1, switchedTo2 }, Config.Json));
         return ok ? 0 : 2;
+    }
+
+    static int TestV3Visuals(string outDir)
+    {
+        ApplicationConfiguration.Initialize();
+        Directory.CreateDirectory(outDir);
+
+        var oppGold4 = new ScoutPlayer
+        {
+            QueryName = "cosmin0211", Name = "cosmin0211", Found = true,
+            BrawlhallaId = 9990211, Tier = "Gold 4", Region = "EU",
+            Elo = 1611, PeakElo = 1694, Wins = 48, Losses = 44, Winrate = 52.2, GamesPlayed = 92,
+            CurrentLegend = "Teros", CurrentLegendIconUrl = "https://hallastats.app/legends/teros.png",
+            OnMain = false,
+            PredictedElo = new ScoutPredictedElo { WinGain = 2, LossDrop = 30 },
+            Tags = ["OFF-MAIN", "HIGH RISK"],
+            AvgGrade = "B", AvgScore = 584, AnalyzedMatches = 6,
+            H2H = new ScoutH2H { Wins = 2, Losses = 0 },
+            TopHabits = ["Spot-dodges in hitstun 58%", "Jumps on landing 64%"],
+            TopLegends =
+            [
+                new ScoutLegend { Name = "Yumiko", Level = 42, Elo = 1640, Winrate = 56.1, IconUrl = "https://hallastats.app/legends/yumiko.png" },
+                new ScoutLegend { Name = "Teros", Level = 14, Elo = 1588, Winrate = 48.5, IconUrl = "https://hallastats.app/legends/teros.png" },
+                new ScoutLegend { Name = "Mordex", Level = 29, Elo = 1552, Winrate = 51.0, IconUrl = "https://hallastats.app/legends/mordex.png" },
+            ],
+        };
+
+        var recap1v1 = new RecapResult
+        {
+            Status = "done", MatchId = 13541, Link = "/match/13541",
+            Map = "Small Brawlhaven", Mode = "Ranked 1v1",
+            Legend = "Diana", LegendIconUrl = "https://hallastats.app/legends/diana.png",
+            Won = true, Score = 996, Grade = "S",
+            OpponentName = "cosmin0211", OpponentLegend = "Teros",
+            OpponentLegendIconUrl = "https://hallastats.app/legends/teros.png",
+            Badges = ["Flawless", "Neutral King", "KO Machine"],
+            BestWeapon = "Bow",
+            Stats = new RecapStats { DamageDealt = 540, DamageTaken = 162, Accuracy = 54.8, NeutralWinPct = 71.4, DmgPerOpening = 26.2, Kos = 3, Falls = 0 },
+            WeaponBreakdown =
+            [
+                new WeaponStat { Weapon = "Bow", Damage = 540, Accuracy = 54.8, Kos = 3, IsBest = true },
+                new WeaponStat { Weapon = "Blasters", Damage = 0, Accuracy = 0.0, Kos = 0, IsBest = false },
+            ],
+            DodgeDirections = new DodgeDirections { Spot = 28, UpAway = 24, Away = 18, In = 12, Up = 9, Down = 5, UpIn = 4, Total = 22 },
+            TopHabits = ["Won neutral with bow dlight 68%", "Spot-dodged out of hitstun 45%", "Clean edgeguard punish 80%"],
+            Players =
+            [
+                new RecapPlayer
+                {
+                    Slot = 0, Name = "GLouco", Team = 1, IsSelf = true, Won = true,
+                    Legend = "Diana", LegendIconUrl = "https://hallastats.app/legends/diana.png",
+                    Score = 996, Grade = "S", Badges = ["Flawless", "Neutral King", "KO Machine"], BestWeapon = "Bow",
+                    Stats = new RecapStats { DamageDealt = 540, DamageTaken = 162, Accuracy = 54.8, NeutralWinPct = 71.4, DmgPerOpening = 26.2, Kos = 3, Falls = 0 },
+                    WeaponBreakdown =
+                    [
+                        new WeaponStat { Weapon = "Bow", Damage = 540, Accuracy = 54.8, Kos = 3, IsBest = true },
+                        new WeaponStat { Weapon = "Blasters", Damage = 0, Accuracy = 0.0, Kos = 0, IsBest = false },
+                    ],
+                    DodgeDirections = new DodgeDirections { Spot = 28, UpAway = 24, Away = 18, In = 12, Up = 9, Down = 5, UpIn = 4, Total = 22 },
+                    TopHabits = ["Won neutral with bow dlight 68%", "Spot-dodged out of hitstun 45%", "Clean edgeguard punish 80%"],
+                },
+                new RecapPlayer
+                {
+                    Slot = 1, Name = "cosmin0211", Team = 2, Won = false,
+                    Legend = "Teros", LegendIconUrl = "https://hallastats.app/legends/teros.png",
+                    Score = 248, Grade = "D", Badges = [], BestWeapon = "Axe",
+                    Stats = new RecapStats { DamageDealt = 162, DamageTaken = 540, Accuracy = 29.1, NeutralWinPct = 28.6, DmgPerOpening = 14.5, Kos = 0, Falls = 3 },
+                    WeaponBreakdown =
+                    [
+                        new WeaponStat { Weapon = "Axe", Damage = 114, Accuracy = 31.2, Kos = 0, IsBest = true },
+                        new WeaponStat { Weapon = "Hammer", Damage = 48, Accuracy = 24.0, Kos = 0 },
+                    ],
+                    DodgeDirections = new DodgeDirections { Spot = 58, In = 20, Up = 12, Away = 10, Total = 19 },
+                    TopHabits = ["Spot-dodged in hitstun 58%", "Jumped on landing 64%"],
+                },
+            ],
+        };
+
+        PortraitCache.PrefetchForPlayersAsync([oppGold4]).GetAwaiter().GetResult();
+        PortraitCache.PrefetchUrlsAsync([recap1v1.LegendIconUrl, recap1v1.OpponentLegendIconUrl]).GetAwaiter().GetResult();
+
+        // 1 & 2) Floating MATCH BREAKDOWN + OPPONENT RECAP (Gold 4) toasts
+        using var podium = new PodiumOverlayForm();
+        podium.ShowForPodium(
+            new Rectangle(0, 0, 1920, 1080),
+            "GLOUCO WINS!",
+            [oppGold4],
+            new SessionResult { SessionWins = 6, SessionLosses = 1, Streak = 4, AvgGrade = "A", Elo = 2062 },
+            "Alt+T",
+            recap1v1);
+        var (leftBmp, rightBmp) = podium.RenderWingsToBitmaps();
+        if (leftBmp != null) { leftBmp.Save(Path.Combine(outDir, "v3_podium_left_s996.png"), System.Drawing.Imaging.ImageFormat.Png); leftBmp.Dispose(); }
+        if (rightBmp != null) { rightBmp.Save(Path.Combine(outDir, "v3_podium_right_gold4.png"), System.Drawing.Imaging.ImageFormat.Png); rightBmp.Dispose(); }
+        podium.Hide();
+
+        // 3, 4 & 5) Full TacticalHudForm: LIVE MATCH (normal + shorter 700x320) & LAST MATCH (with 0-dmg Blasters)
+        var cfg = new Config { Token = "hsu_test" };
+        var api = new Api(() => cfg);
+        using var scout = new ScoutController(() => cfg, api, () => ("GLouco", "EU", 2062), startTimer: false);
+        var snap = new LastMatchSnapshot { Recap = recap1v1, Opponents = [oppGold4], IsAnalysing = false, PendingMatchId = recap1v1.MatchId, UpdatedAtUtc = DateTime.UtcNow };
+        using var hud = new TacticalHudForm(() => cfg, api, scout, () => snap, _ => { }, () => { }, () => { });
+
+        hud.Show();
+        hud.ShowPlayersForTest([oppGold4], "Last scouted 0m ago (1v1)");
+        hud.RefreshLastMatch();
+
+        void SaveForm(string file)
+        {
+            Application.DoEvents();
+            Thread.Sleep(60);
+            Application.DoEvents();
+            using var bmp = new Bitmap(hud.Width, hud.Height);
+            hud.DrawToBitmap(bmp, new Rectangle(0, 0, hud.Width, hud.Height));
+            bmp.Save(Path.Combine(outDir, file), System.Drawing.Imaging.ImageFormat.Png);
+        }
+
+        SaveForm("v3_hud_live_normal.png");
+        var liveNormalSize = $"{hud.Width}x{hud.Height}";
+
+        // Resize shorter to test responsive scrolling without slicing legend cards
+        hud.Size = new Size(700, 320);
+        SaveForm("v3_hud_live_short.png");
+        var liveShortSize = $"{hud.Width}x{hud.Height}";
+
+        // Restore normal height and switch to LAST MATCH tab
+        hud.Size = new Size(720, 620);
+        hud.SelectTabForTest(1);
+        hud.RefreshLastMatch();
+        SaveForm("v3_hud_last_full.png");
+        var lastFullSize = $"{hud.Width}x{hud.Height}";
+
+        // Verify tier & weapon icon loaders return real bitmaps
+        var gold4IconOk = AssetIcons.GetTierIcon("Gold 4") != null;
+        var bowIconOk = AssetIcons.GetWeaponIcon("Bow") != null;
+        var blastersIconOk = AssetIcons.GetWeaponIcon("Blasters") != null;
+        var bootsIconOk = AssetIcons.GetWeaponIcon("Battle Boots") != null;
+        var wv2Count = System.Diagnostics.Process.GetProcessesByName("msedgewebview2").Length;
+
+        hud.ForceClose();
+
+        var report = new
+        {
+            ok = gold4IconOk && bowIconOk && blastersIconOk && bootsIconOk,
+            gold4IconOk,
+            bowIconOk,
+            blastersIconOk,
+            bootsIconOk,
+            liveNormalSize,
+            liveShortSize,
+            lastFullSize,
+            wv2Count,
+        };
+        File.WriteAllText(Path.Combine(outDir, "test-v3-visuals.json"), JsonSerializer.Serialize(report, Config.Json));
+        return report.ok ? 0 : 2;
     }
 }

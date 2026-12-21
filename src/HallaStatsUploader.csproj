@@ -20,6 +20,8 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="app.ico" LogicalName="app.ico" />
+    <EmbeddedResource Include="Assets\tiers\*.png" LogicalName="tiers.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Assets\weapons\*.png" LogicalName="weapons.%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Toolkit.Uwp.Notifications" Version="7.1.3" />

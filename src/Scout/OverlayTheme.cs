@@ -6,52 +6,59 @@ using System.Runtime.InteropServices;
 namespace HallaStatsUploader.Scout;
 
 /// <summary>
-/// Shared HallaStats Valhalla Midnight Navy overlay design system (100% native Win32/DWM + GDI+, 0 WebView2).
-/// Mirrors hallastats.app's royal-navy surfaces (#0B1B3A -> #071229, cards #102854 / #0E234A, borders #1E448A),
-/// subtle inner top highlight sheen, cyan/aqua/mint primary bevel buttons, and Windows 11 DWMWCP_ROUND corners.
+/// Razor-sharp tactical esports frosted-obsidian design system for HallaStats Desktop (100% native Win32/DWM + GDI+, 0 WebView2).
+/// Layered obsidian-navy surfaces (#080C16 / #0D1322), 1px hairline rims (rgba 255,255,255,0.08),
+/// clipped 2px top accent hairline gradients + faint ambient corner glows, flat tactical controls, and Win11 DWMWCP_ROUND.
 /// </summary>
 static class OverlayTheme
 {
     const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
     const int DWMWA_BORDER_COLOR = 34;
+    const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
     const int DWMWCP_ROUND = 2;
 
-    // HallaStats Royal-Navy surfaces (matching hallastats.app Valhalla Midnight Navy)
-    public static readonly Color BgWindowTop = Color.FromArgb(11, 27, 58);      // #0B1B3A
-    public static readonly Color BgWindow = Color.FromArgb(8, 20, 44);          // #08142C
-    public static readonly Color BgWindowBot = Color.FromArgb(7, 18, 41);       // #071229
-    public static readonly Color BgHeader = Color.FromArgb(8, 20, 48);          // #081430
-    public static readonly Color BgCardTop = Color.FromArgb(18, 42, 86);        // #122A56
-    public static readonly Color BgCardMid = Color.FromArgb(14, 35, 74);        // #0E234A
-    public static readonly Color BgCardBot = Color.FromArgb(11, 28, 60);        // #0B1C3C
-    public static readonly Color BgInset = Color.FromArgb(8, 21, 48);           // #081530
-    public static readonly Color BorderSubtle = Color.FromArgb(30, 68, 138);    // #1E448A
-    public static readonly Color BorderBright = Color.FromArgb(46, 98, 184);    // #2E62B8
-    public static readonly Color InnerSheen = Color.FromArgb(42, 165, 215, 255);
-    public static readonly Color InkShadow = Color.FromArgb(5, 13, 28);         // #050D1C
+    // Frosted Obsidian Palette
+    public static readonly Color BgWindowTop = Color.FromArgb(9, 13, 24);         // #090D18
+    public static readonly Color BgWindow = Color.FromArgb(8, 12, 22);            // #080C16
+    public static readonly Color BgWindowBot = Color.FromArgb(6, 9, 18);          // #060912
+    public static readonly Color BgHeader = Color.FromArgb(10, 15, 27);           // #0A0F1B
+    public static readonly Color BgCardTop = Color.FromArgb(15, 22, 38);          // #0F1626
+    public static readonly Color BgCardMid = Color.FromArgb(12, 18, 32);          // #0C1220
+    public static readonly Color BgCardBot = Color.FromArgb(10, 14, 26);          // #0A0E1A
+    public static readonly Color BgInset = Color.FromArgb(9, 13, 24);             // #090D18
 
-    // Typography colors
-    public static readonly Color TextPrimary = Color.FromArgb(238, 245, 255);   // #EEF5FF
-    public static readonly Color TextMuted = Color.FromArgb(159, 180, 212);     // #9FB4D4
-    public static readonly Color TextDim = Color.FromArgb(115, 144, 186);       // #7390BA
+    // Subtle Hairline Rims & Dividers (no harsh nested box soup)
+    public static readonly Color HairlineRim = Color.FromArgb(24, 255, 255, 255);     // rgba(255,255,255,0.09)
+    public static readonly Color HairlineDivider = Color.FromArgb(18, 255, 255, 255); // rgba(255,255,255,0.07)
+    public static readonly Color BorderSubtle = Color.FromArgb(28, 38, 60);           // #1C263C
+    public static readonly Color BorderBright = Color.FromArgb(42, 58, 88);           // #2A3A58
+    public static readonly Color InnerSheen = Color.FromArgb(26, 255, 255, 255);
+    public static readonly Color InkShadow = Color.FromArgb(4, 7, 14);
 
-    // Signature HallaStats Accents
-    public static readonly Color AccentCyan = Color.FromArgb(34, 211, 238);     // #22D3EE
-    public static readonly Color AccentAqua = Color.FromArgb(45, 212, 191);     // #2DD4BF
-    public static readonly Color AccentGreen = Color.FromArgb(52, 211, 153);    // #34D399 (mint)
-    public static readonly Color AccentGold = Color.FromArgb(255, 209, 102);    // #FFD166
-    public static readonly Color AccentAmber = Color.FromArgb(251, 191, 36);    // #FBBF24
-    public static readonly Color AccentRed = Color.FromArgb(251, 113, 133);     // #FB7185 (coral/bad)
-    public static readonly Color AccentPurple = Color.FromArgb(192, 132, 252);  // #C084FC
+    // Typography Colors
+    public static readonly Color TextPrimary = Color.FromArgb(241, 245, 252);     // #F1F5FC
+    public static readonly Color TextMuted = Color.FromArgb(148, 163, 190);       // #94A3BE
+    public static readonly Color TextDim = Color.FromArgb(96, 112, 142);          // #60708E
+
+    // Restrained Tactical Esports Accents
+    public static readonly Color AccentCyan = Color.FromArgb(34, 211, 238);       // #22D3EE
+    public static readonly Color AccentAqua = Color.FromArgb(45, 212, 191);       // #2DD4BF
+    public static readonly Color AccentGreen = Color.FromArgb(52, 211, 153);      // #34D399 (Victory / Mint)
+    public static readonly Color AccentGold = Color.FromArgb(245, 197, 84);       // #F5C554
+    public static readonly Color AccentAmber = Color.FromArgb(245, 185, 66);      // #F5B942
+    public static readonly Color AccentRed = Color.FromArgb(244, 96, 116);        // #F46074 (Defeat / Risk)
+    public static readonly Color AccentPurple = Color.FromArgb(186, 134, 252);    // #BA86FC
 
     public static void ApplyRoundedWindow(IntPtr hwnd, Color? borderColor = null)
     {
         if (hwnd == IntPtr.Zero) return;
         try
         {
+            var dark = 1;
+            DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
             var pref = DWMWCP_ROUND;
             DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, sizeof(int));
-            var c = borderColor ?? BorderBright;
+            var c = borderColor ?? BorderSubtle;
             var colorRef = (c.B << 16) | (c.G << 8) | c.R;
             DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref colorRef, sizeof(int));
         }
@@ -78,19 +85,52 @@ static class OverlayTheme
         return p;
     }
 
-    /// <summary>Draws a royal-navy gradient card with crisp #1E448A border and subtle inner top highlight sheen.</summary>
+    /// <summary>
+    /// Draws a frosted obsidian glass card with a clipped 2px top hairline gradient (0% -> 65% transparent),
+    /// faint ambient top-left corner glow, and crisp 1px subtle inner rim. Never clips thick borders on corners.
+    /// </summary>
+    public static void DrawObsidianCard(Graphics g, RectangleF r, float radius, Color accent, float glowAlpha = 26f)
+    {
+        using var path = RoundedRect(r, radius);
+        using (var bg = new LinearGradientBrush(r, BgCardTop, BgCardBot, LinearGradientMode.Vertical))
+            g.FillPath(bg, path);
+
+        g.SetClip(path);
+
+        // Faint ambient top-left corner glow
+        var glowW = Math.Min(r.Width * 0.72f, 260f);
+        var glowH = Math.Min(r.Height * 0.65f, 150f);
+        var glowR = new RectangleF(r.X - glowW * 0.25f, r.Y - glowH * 0.35f, glowW, glowH);
+        using (var gp = new GraphicsPath())
+        {
+            gp.AddEllipse(glowR);
+            using var pgb = new PathGradientBrush(gp)
+            {
+                CenterColor = Color.FromArgb((int)Math.Clamp(glowAlpha, 0, 60), accent),
+                SurroundColors = [Color.FromArgb(0, accent)],
+            };
+            g.FillPath(pgb, gp);
+        }
+
+        // Sleek 2px clipped top hairline gradient (accent -> transparent at 65% width)
+        var lineW = Math.Max(40f, r.Width * 0.65f);
+        var topLine = new RectangleF(r.X, r.Y, lineW, 2.2f);
+        using (var topGrad = new LinearGradientBrush(topLine, Color.FromArgb(220, accent), Color.FromArgb(0, accent), LinearGradientMode.Horizontal))
+            g.FillRectangle(topGrad, topLine);
+
+        g.ResetClip();
+
+        // Crisp 1px hairline rim
+        using var rim = new Pen(HairlineRim, 1f);
+        g.DrawPath(rim, path);
+    }
+
     public static void FillRoundedCard(Graphics g, RectangleF r, float radius, Color top, Color bot, Color border, float borderW = 1f)
     {
         using var path = RoundedRect(r, radius);
         using var bg = new LinearGradientBrush(r, top, bot, LinearGradientMode.Vertical);
         using var pen = new Pen(border, borderW);
         g.FillPath(bg, path);
-
-        // Subtle inner top highlight matching hallastats.app cards
-        var sheenInset = Math.Min(radius, r.Width / 4f);
-        using var sheenPen = new Pen(InnerSheen, 1f);
-        g.DrawLine(sheenPen, r.Left + sheenInset, r.Top + 1.2f, r.Right - sheenInset, r.Top + 1.2f);
-
         g.DrawPath(pen, path);
     }
 
@@ -100,7 +140,7 @@ static class OverlayTheme
         using var b = new SolidBrush(fill);
         using var pen = new Pen(border, borderW);
         g.FillPath(b, path);
-        g.DrawPath(pen, path);
+        if (borderW > 0f && border.A > 0) g.DrawPath(pen, path);
     }
 
     public static void DrawCenteredText(Graphics g, string text, Font font, Color color, RectangleF rect)
@@ -122,16 +162,61 @@ static class OverlayTheme
         }
         else
         {
-            using var fb = new LinearGradientBrush(rect, Color.FromArgb(24, 52, 102), Color.FromArgb(12, 28, 60), LinearGradientMode.Vertical);
+            using var fb = new LinearGradientBrush(rect, Color.FromArgb(22, 32, 54), Color.FromArgb(12, 18, 32), LinearGradientMode.Vertical);
             g.FillPath(fb, clip);
             var clean = string.Concat((fallbackName ?? "?").Where(char.IsLetter));
             var initials = (clean.Length >= 2 ? clean[..2] : clean.PadRight(2, '?')).ToUpperInvariant();
             DrawCenteredText(g, initials, initialsFont, AccentCyan, rect);
         }
 
-        using var ringBrush = new LinearGradientBrush(rect, ringTop, ringBot, LinearGradientMode.ForwardDiagonal);
+        using var ringBrush = new LinearGradientBrush(rect, Color.FromArgb(200, ringTop), Color.FromArgb(120, ringBot), LinearGradientMode.ForwardDiagonal);
         using var pen = new Pen(ringBrush, ringW);
         g.DrawPath(pen, clip);
+    }
+
+    /// <summary>Draws an aspect-preserved embedded PNG icon (rank emblem or weapon) inside target box.</summary>
+    public static void DrawIconFit(Graphics g, Image? img, RectangleF box)
+    {
+        if (img == null || box.Width <= 1 || box.Height <= 1) return;
+        var ratio = Math.Min(box.Width / img.Width, box.Height / img.Height);
+        var w = img.Width * ratio;
+        var h = img.Height * ratio;
+        var dst = new RectangleF(box.X + (box.Width - w) / 2f, box.Y + (box.Height - h) / 2f, w, h);
+        g.DrawImage(img, dst);
+    }
+
+    /// <summary>Draws a compact keycap chip (e.g. [ESC] Hide) and returns next X position.</summary>
+    public static float DrawKeycapHint(Graphics g, string keyText, string labelText, float x, float centerY, float s, Font keyFont, Font lblFont)
+    {
+        var kw = g.MeasureString(keyText, keyFont).Width + 9f * s;
+        var kh = 15.5f * s;
+        var kr = new RectangleF(x, centerY - kh / 2f, kw, kh);
+        FillRoundedSolid(g, kr, 4f * s, Color.FromArgb(20, 255, 255, 255), Color.FromArgb(36, 255, 255, 255), 1f);
+        DrawCenteredText(g, keyText, keyFont, TextPrimary, kr);
+
+        var lx = kr.Right + 4.5f * s;
+        var lw = g.MeasureString(labelText, lblFont).Width;
+        using var lb = new SolidBrush(TextDim);
+        using var sf = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
+        g.DrawString(labelText, lblFont, lb, new RectangleF(lx, centerY - kh / 2f, lw + 4f * s, kh), sf);
+        return lx + lw + 10f * s;
+    }
+
+    /// <summary>Draws a tiny muted green-dot EAC-SAFE pill aligned to the right edge.</summary>
+    public static void DrawEacSafePill(Graphics g, float right, float centerY, float s, Font font)
+    {
+        var txt = "EAC-SAFE";
+        var tw = g.MeasureString(txt, font).Width;
+        var dot = 5f * s;
+        var pillW = dot + 5f * s + tw + 12f * s;
+        var pillH = 16f * s;
+        var pr = new RectangleF(right - pillW, centerY - pillH / 2f, pillW, pillH);
+        FillRoundedSolid(g, pr, pillH / 2f, Color.FromArgb(18, AccentGreen), Color.FromArgb(52, AccentGreen), 1f);
+        using (var db = new SolidBrush(AccentGreen))
+            g.FillEllipse(db, pr.X + 6f * s, centerY - dot / 2f, dot, dot);
+        using (var tb = new SolidBrush(Color.FromArgb(190, AccentGreen)))
+        using (var sf = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
+            g.DrawString(txt, font, tb, new RectangleF(pr.X + 6f * s + dot + 4f * s, pr.Y, tw + 4f * s, pr.Height), sf);
     }
 
     /// <summary>Converts raw habit strings into crisp, 1-second-readable tactical phrasings.</summary>
@@ -155,7 +240,7 @@ static class OverlayTheme
 }
 
 /// <summary>
-/// Custom anti-aliased rounded button matching HallaStats' signature cyan/mint bevel action buttons and royal-navy pills.
+/// Flat tactical esports button & underline tab indicator (zero puffy Web-2.0 plastic bevels).
 /// </summary>
 sealed class RoundedButton : Control
 {
@@ -163,17 +248,21 @@ sealed class RoundedButton : Control
     bool _pressed;
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public Color FillColor { get; set; } = OverlayTheme.BgCardMid;
+    public Color FillColor { get; set; } = Color.FromArgb(14, 255, 255, 255);
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public Color HoverFillColor { get; set; } = Color.FromArgb(22, 54, 112);
+    public Color HoverFillColor { get; set; } = Color.FromArgb(26, 255, 255, 255);
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public Color BorderColor { get; set; } = OverlayTheme.BorderSubtle;
+    public Color BorderColor { get; set; } = OverlayTheme.HairlineRim;
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public Color HoverBorderColor { get; set; } = OverlayTheme.AccentCyan;
+    public Color HoverBorderColor { get; set; } = Color.FromArgb(120, OverlayTheme.AccentCyan);
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public float CornerRadius { get; set; } = 9f;
+    public float CornerRadius { get; set; } = 7f;
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public bool PrimaryBevel { get; set; }
+    public bool IsTab { get; set; }
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool IsActiveTab { get; set; }
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool IsPrimary { get; set; }
 
     public RoundedButton()
     {
@@ -182,7 +271,7 @@ sealed class RoundedButton : Control
         BackColor = Color.Transparent;
         ForeColor = OverlayTheme.TextPrimary;
         Cursor = Cursors.Hand;
-        Font = new Font("Segoe UI", 8.8f, FontStyle.Bold);
+        Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
     }
 
     protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); _hover = true; Invalidate(); }
@@ -199,50 +288,49 @@ sealed class RoundedButton : Control
         g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
 
         var s = DeviceDpi > 0 ? DeviceDpi / 96f : 1f;
-        var bevel = PrimaryBevel && Enabled ? 2.5f * s : 0f;
-        var yOff = _pressed && PrimaryBevel ? 1.2f * s : 0f;
-        var rect = new RectangleF(0.75f, 0.75f + yOff, Width - 1.5f, Height - 1.5f - bevel);
+        var rect = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
 
-        if (bevel > 0f && !_pressed)
+        if (IsTab)
         {
-            var shadowR = new RectangleF(rect.X, rect.Y + bevel, rect.Width, rect.Height);
-            using var sp = OverlayTheme.RoundedRect(shadowR, CornerRadius * s);
-            using var sb = new SolidBrush(OverlayTheme.InkShadow);
-            g.FillPath(sb, sp);
+            if (_hover && !IsActiveTab)
+                OverlayTheme.FillRoundedSolid(g, new RectangleF(rect.X, rect.Y + 2f * s, rect.Width, rect.Height - 6f * s), 6f * s, Color.FromArgb(14, 255, 255, 255), Color.Transparent, 0f);
+
+            var fg = IsActiveTab ? OverlayTheme.TextPrimary : _hover ? Color.FromArgb(215, 226, 244) : OverlayTheme.TextMuted;
+            OverlayTheme.DrawCenteredText(g, Text, Font, fg, new RectangleF(rect.X, rect.Y, rect.Width, rect.Height - 2f * s));
+
+            if (IsActiveTab)
+            {
+                var indW = Math.Max(24f * s, rect.Width - 14f * s);
+                var indR = new RectangleF(rect.X + (rect.Width - indW) / 2f, rect.Bottom - 2.4f * s, indW, 2.4f * s);
+                using var ip = OverlayTheme.RoundedRect(indR, 1.2f * s);
+                using var ib = new SolidBrush(OverlayTheme.AccentCyan);
+                g.FillPath(ib, ip);
+            }
+            return;
         }
 
-        var fill = !Enabled
-            ? Color.FromArgb(120, FillColor)
-            : _pressed
-                ? ControlPaint.Dark(HoverFillColor, 0.08f)
-                : _hover
-                    ? HoverFillColor
-                    : FillColor;
-        var border = !Enabled ? OverlayTheme.BorderSubtle : _hover ? HoverBorderColor : BorderColor;
-
-        if (PrimaryBevel && Enabled)
+        if (IsPrimary)
         {
-            using var path = OverlayTheme.RoundedRect(rect, CornerRadius * s);
-            var topCol = _hover ? Color.FromArgb(105, 238, 248) : fill;
-            var botCol = _hover ? OverlayTheme.AccentAqua : ControlPaint.Dark(fill, 0.09f);
-            using var grad = new LinearGradientBrush(rect, topCol, botCol, LinearGradientMode.Vertical);
-            using var pen = new Pen(OverlayTheme.InkShadow, 1.2f);
-            g.FillPath(grad, path);
-            // Crisp top highlight gleam
-            using var gleam = new Pen(Color.FromArgb(95, 255, 255, 255), 1f);
-            g.DrawLine(gleam, rect.Left + 8f * s, rect.Top + 1.2f, rect.Right - 8f * s, rect.Top + 1.2f);
-            g.DrawPath(pen, path);
-        }
-        else
-        {
-            OverlayTheme.FillRoundedSolid(g, rect, CornerRadius * s, fill, border, 1f);
+            var pFill = !Enabled
+                ? Color.FromArgb(45, OverlayTheme.AccentCyan)
+                : _pressed
+                    ? Color.FromArgb(22, 180, 206)
+                    : _hover
+                        ? Color.FromArgb(80, 228, 246)
+                        : OverlayTheme.AccentCyan;
+            OverlayTheme.FillRoundedSolid(g, rect, CornerRadius * s, pFill, Color.Transparent, 0f);
+            OverlayTheme.DrawCenteredText(g, Text, Font, Enabled ? Color.FromArgb(6, 14, 24) : OverlayTheme.TextDim, rect);
+            return;
         }
 
+        var fill = !Enabled ? Color.FromArgb(8, 255, 255, 255) : _pressed ? Color.FromArgb(32, 255, 255, 255) : _hover ? HoverFillColor : FillColor;
+        var border = !Enabled ? OverlayTheme.HairlineDivider : _hover ? HoverBorderColor : BorderColor;
+        OverlayTheme.FillRoundedSolid(g, rect, CornerRadius * s, fill, border, 1f);
         OverlayTheme.DrawCenteredText(g, Text, Font, Enabled ? ForeColor : OverlayTheme.TextDim, rect);
     }
 }
 
-/// <summary>Rounded royal-navy search input box with cyan focus ring.</summary>
+/// <summary>Flat frosted-obsidian search input with subtle hairline rim and crisp cyan focus ring.</summary>
 sealed class RoundedSearchBox : Panel
 {
     readonly TextBox _tb;
@@ -260,10 +348,10 @@ sealed class RoundedSearchBox : Panel
         _tb = new TextBox
         {
             BorderStyle = BorderStyle.None,
-            BackColor = OverlayTheme.BgInset,
+            BackColor = OverlayTheme.BgCardMid,
             ForeColor = OverlayTheme.TextPrimary,
             PlaceholderText = placeholder,
-            Font = new Font("Segoe UI", 9.6f),
+            Font = new Font("Segoe UI", 9.3f),
         };
         _tb.GotFocus += (_, _) => { _focused = true; Invalidate(); };
         _tb.LostFocus += (_, _) => { _focused = false; Invalidate(); };
@@ -276,7 +364,7 @@ sealed class RoundedSearchBox : Panel
     void PositionInner()
     {
         var s = DeviceDpi > 0 ? DeviceDpi / 96f : 1f;
-        var padX = (int)Math.Round(11 * s);
+        var padX = (int)Math.Round(10 * s);
         var tbH = _tb.PreferredHeight;
         _tb.Location = new Point(padX, Math.Max(4, (Height - tbH) / 2));
         _tb.Width = Math.Max(40, Width - padX * 2);
@@ -287,11 +375,11 @@ sealed class RoundedSearchBox : Panel
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var s = DeviceDpi > 0 ? DeviceDpi / 96f : 1f;
-        var r = new RectangleF(0.75f, 0.75f, Width - 1.5f, Height - 1.5f);
+        var r = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
         OverlayTheme.FillRoundedSolid(
-            g, r, 10f * s,
-            OverlayTheme.BgInset,
-            _focused ? OverlayTheme.AccentCyan : OverlayTheme.BorderSubtle,
-            _focused ? 1.5f : 1f);
+            g, r, 7.5f * s,
+            OverlayTheme.BgCardMid,
+            _focused ? Color.FromArgb(190, OverlayTheme.AccentCyan) : OverlayTheme.HairlineRim,
+            _focused ? 1.2f : 1f);
     }
 }

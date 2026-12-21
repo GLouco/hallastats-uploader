@@ -1,11 +1,12 @@
 using System.Drawing.Drawing2D;
+using System.Drawing.Text;
 using System.Runtime.InteropServices;
 
 namespace HallaStatsUploader.Scout;
 
 /// <summary>
-/// Passive, 100% click-through, non-focus-stealing rounded Valorant-Tracker-style esports cards shown over Brawlhalla's loading screen.
-/// Uses Windows 11 native rounded corners (DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND) + WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT.
+/// Passive, 100% click-through frosted-obsidian loading-screen scout overlay.
+/// Uses Win11 DWMWCP_ROUND + WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT.
 /// </summary>
 sealed class ScoutCardForm : Form
 {
@@ -14,9 +15,13 @@ sealed class ScoutCardForm : Form
     const int WS_EX_TRANSPARENT = 0x00000020;
     const int SW_SHOWNOACTIVATE = 4;
 
+    static readonly Font FKey = new("Segoe UI", 6.8f, FontStyle.Bold);
+    static readonly Font FLbl = new("Segoe UI", 7.3f, FontStyle.Regular);
+
     readonly System.Windows.Forms.Timer _hideTimer = new();
     readonly Panel _cardsHost;
-    readonly Label _footer;
+    readonly Panel _footer;
+    string _hudHotkey = "Alt+T";
     bool _allowClose;
 
     public ScoutCardForm()
@@ -28,19 +33,21 @@ sealed class ScoutCardForm : Form
         DoubleBuffered = true;
         BackColor = OverlayTheme.BgWindow;
         ForeColor = OverlayTheme.TextPrimary;
-        Opacity = 0.95;
+        Opacity = 0.94;
         Font = new Font("Segoe UI", 9f);
-        Padding = new Padding(10, 10, 10, 6);
+        Padding = new Padding(8, 8, 8, 4);
 
         _cardsHost = new Panel { Dock = DockStyle.Fill, BackColor = OverlayTheme.BgWindow };
-        _footer = new Label
+        _footer = new Panel { Dock = DockStyle.Bottom, Height = 22, BackColor = OverlayTheme.BgWindow };
+        _footer.Paint += (_, e) =>
         {
-            Dock = DockStyle.Bottom,
-            Height = 22,
-            ForeColor = Color.FromArgb(132, 154, 192),
-            Font = new Font("Segoe UI", 7.8f, FontStyle.Bold),
-            TextAlign = ContentAlignment.MiddleCenter,
-            Text = "HALLASTATS LIVE SCOUT · Alt+T Tactical HUD · Click-through",
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            var s = DeviceDpi > 0 ? DeviceDpi / 96f : 1f;
+            var cy = _footer.Height / 2f;
+            OverlayTheme.DrawKeycapHint(g, _hudHotkey.ToUpperInvariant(), "Tactical HUD · Click-through", 4f * s, cy, s, FKey, FLbl);
+            OverlayTheme.DrawEacSafePill(g, _footer.Width - 4f * s, cy, s, FKey);
         };
 
         Controls.Add(_cardsHost);
@@ -49,10 +56,9 @@ sealed class ScoutCardForm : Form
         Paint += (_, e) =>
         {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            OverlayTheme.FillWindowBackdrop(e.Graphics, ClientRectangle);
             var s = DeviceDpi > 0 ? DeviceDpi / 96f : 1f;
-            using var path = OverlayTheme.RoundedRect(new RectangleF(0.75f, 0.75f, Width - 1.5f, Height - 1.5f), 10f * s);
-            using var pen = new Pen(OverlayTheme.BorderBright, 1.2f);
+            using var path = OverlayTheme.RoundedRect(new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), 10f * s);
+            using var pen = new Pen(OverlayTheme.HairlineRim, 1f);
             e.Graphics.DrawPath(pen, path);
         };
 
@@ -73,7 +79,7 @@ sealed class ScoutCardForm : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        OverlayTheme.ApplyRoundedWindow(Handle, OverlayTheme.BorderBright);
+        OverlayTheme.ApplyRoundedWindow(Handle, OverlayTheme.BorderSubtle);
     }
 
     protected override bool ShowWithoutActivation => true;
@@ -102,9 +108,9 @@ sealed class ScoutCardForm : Form
 
         var count = Math.Min(2, players.Count);
         var target = viewport16x9.Width >= 640 ? viewport16x9 : Screen.PrimaryScreen!.WorkingArea;
-        var gap = Px(10);
-        var pad = Px(20);
-        var idealCardW = count == 1 ? Px(620) : Px(530);
+        var gap = Px(8);
+        var pad = Px(16);
+        var idealCardW = count == 1 ? Px(610) : Px(520);
         var maxCardW = (target.Width - pad - gap * (count - 1) - Px(32)) / count;
         var cardW = Math.Clamp(idealCardW, Px(400), Math.Max(Px(400), maxCardW));
 
@@ -123,15 +129,15 @@ sealed class ScoutCardForm : Form
         _cardsHost.ResumeLayout();
 
         var totalW = count * cardW + (count - 1) * gap + Padding.Horizontal;
-        var totalH = maxH + _footer.Height + Padding.Vertical + 4;
+        var totalH = maxH + _footer.Height + Padding.Vertical + 2;
         Size = new Size(totalW, totalH);
 
         var x = target.Left + (target.Width - totalW) / 2;
         var y = target.Bottom - totalH - Px(24);
         Location = new Point(Math.Max(target.Left + 8, x), Math.Max(target.Top + 8, y));
 
-        var hk = string.IsNullOrWhiteSpace(hudHotkey) ? "Alt+T" : hudHotkey;
-        _footer.Text = $"HALLASTATS LIVE SCOUT · {hk} Tactical HUD · Click-through";
+        _hudHotkey = string.IsNullOrWhiteSpace(hudHotkey) ? "Alt+T" : hudHotkey;
+        _footer.Invalidate();
 
         ShowWindow(Handle, SW_SHOWNOACTIVATE);
         TopMost = true;
