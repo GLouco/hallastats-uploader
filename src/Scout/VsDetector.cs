@@ -1,9 +1,13 @@
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
+
 namespace HallaStatsUploader.Scout;
 
 /// <summary>
-/// Detects Brawlhalla 1v1 and 2v2 loading screens using calibrated normalized 16:9 ROIs:
-///   1) Fast header check (~top 8-9% of viewport) for "LOADING" (plus "2V2" vs 1v1).
-///   2) Card header OCR for 2 cards (1v1) or 4 cards (2v2), stripping Legend + Title + &lt;Clan&gt;.
+/// Detects Brawlhalla 1v1 and 2v2 loading screens using a near-0% CPU dark-strip pre-check + calibrated normalized 16:9 ROIs:
+///   0) Fast pixel pre-check on top banner / bottom rankings strip (~0.2ms) — skips Windows.Media.Ocr on non-loading frames.
+///   1) Header OCR (~top 8-9% of viewport) for "LOADING" (plus "2V2" vs 1v1).
+///   2) Card header OCR for 2 cards (1v1) or 4 cards (2v2), extracting both PlayerName & LegendName.
 ///   3) Filters out the user's own IGN to return opponent name(s) cleanly.
 /// </summary>
 static class VsDetector
@@ -11,7 +15,8 @@ static class VsDetector
     public readonly record struct NormRect(float X, float Y, float W, float H);
 
     // Calibrated against real 16:9 Brawlhalla 1v1 ("LOADING - SHREK'S SWAMP") & 2v2 ("LOADING 2V2 STOCK - SMALL WASTELAND") screens
-    public static readonly NormRect HeaderRoi = new(0.22f, 0.038f, 0.56f, 0.068f);
+    public static readonly NormRect HeaderRoi = new(0.22f, 0.036f, 0.56f, 0.070f);
+    public static readonly NormRect BottomStripRoi = new(0.14f, 0.935f, 0.72f, 0.045f);
 
     public static readonly NormRect[] Cards1v1 =
     [
@@ -37,14 +42,91 @@ static class VsDetector
         List<OpponentScan> Opponents,
         List<string> OpponentNames);
 
-    /// <summary>Fast live check: captures ONLY the small top header bar first (~1-2ms); captures card headers only when LOADING matches.</summary>
-    public static async Task<DetectionResult> AnalyzeLiveViewportAsync(Rectangle viewport16x9, string? selfName)
+    /// <summary>
+    /// Ultra-fast (~0.2ms, near-0% CPU) dark-navy banner pre-check using LockBits sampling.
+    /// Returns true if a significant share of sampled pixels are dark navy (matching Brawlhalla's LOADING or WINS! banner).
+    /// </summary>
+    public static bool HasDarkNavyStrip(Bitmap bmp, double minRatio = 0.28)
     {
-        using var headerBmp = ScreenCapture.CaptureRegion(WindowMonitor.NormToPixels(viewport16x9, HeaderRoi.X, HeaderRoi.Y, HeaderRoi.W, HeaderRoi.H));
-        var headerText = await NameOcr.ReadRawTextAsync(headerBmp, scale: 2.5f);
-        if (!IsLoadingHeader(headerText, out var is2v2))
-            return new DetectionResult(false, false, headerText, new(), new(), new());
+        if (bmp.Width < 16 || bmp.Height < 6) return false;
+        var data = bmp.LockBits(new Rectangle(0, 0, bmp.Width, bmp.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        try
+        {
+            var stride = Math.Abs(data.Stride);
+            var rowBuf = new byte[stride];
+            int total = 0, darkNavy = 0;
+            int cols = 18;
+            int rows = 4;
+            for (var r = 0; r < rows; r++)
+            {
+                var y = Math.Clamp((int)((r + 0.5) / rows * bmp.Height), 0, bmp.Height - 1);
+                Marshal.Copy(IntPtr.Add(data.Scan0, y * data.Stride), rowBuf, 0, stride);
+                for (var c = 0; c < cols; c++)
+                {
+                    var x = Math.Clamp((int)((c + 0.5) / cols * bmp.Width), 0, bmp.Width - 1);
+                    var b = rowBuf[x * 4 + 0];
+                    var g = rowBuf[x * 4 + 1];
+                    var red = rowBuf[x * 4 + 2];
+                    total++;
+                    var lum = (red * 299 + g * 587 + b * 114) / 1000;
+                    if (lum <= 78 && b + 12 >= red) darkNavy++;
+                }
+            }
+            return total > 0 && (double)darkNavy / total >= minRatio;
+        }
+        finally
+        {
+            bmp.UnlockBits(data);
+        }
+    }
 
+    /// <summary>
+    /// Fast live check: captures top header strip (and optionally bottom rankings strip) with a near-0% CPU dark-strip pre-check.
+    /// Captures & OCRs card headers ONLY when "LOADING" matches.
+    /// </summary>
+    public static async Task<DetectionResult> AnalyzeLiveViewportAsync(
+        Rectangle viewport16x9,
+        string? selfName,
+        bool skipDarkPrecheck = false,
+        Bitmap? preCapturedHeader = null,
+        string? preReadHeaderText = null)
+    {
+        Bitmap? ownedHeader = null;
+        try
+        {
+            var headerBmp = preCapturedHeader;
+            if (headerBmp == null)
+            {
+                ownedHeader = ScreenCapture.CaptureRegion(WindowMonitor.NormToPixels(viewport16x9, HeaderRoi.X, HeaderRoi.Y, HeaderRoi.W, HeaderRoi.H));
+                headerBmp = ownedHeader;
+            }
+
+            if (!skipDarkPrecheck && preReadHeaderText == null)
+            {
+                var topDark = HasDarkNavyStrip(headerBmp, 0.28);
+                if (!topDark)
+                {
+                    using var botBmp = ScreenCapture.CaptureRegion(WindowMonitor.NormToPixels(viewport16x9, BottomStripRoi.X, BottomStripRoi.Y, BottomStripRoi.W, BottomStripRoi.H));
+                    if (!HasDarkNavyStrip(botBmp, 0.42))
+                        return new DetectionResult(false, false, "", new(), new(), new());
+                }
+            }
+
+            var headerText = preReadHeaderText ?? await NameOcr.ReadRawTextAsync(headerBmp, scale: 2.5f);
+            if (!IsLoadingHeader(headerText, out var is2v2))
+                return new DetectionResult(false, false, headerText, new(), new(), new());
+
+            return await ScanCardsLiveAsync(viewport16x9, is2v2, headerText, selfName);
+        }
+        finally
+        {
+            ownedHeader?.Dispose();
+        }
+    }
+
+    /// <summary>Re-captures and OCRs only the player card ROIs (used for 400ms fade-in retries).</summary>
+    public static async Task<DetectionResult> ScanCardsLiveAsync(Rectangle viewport16x9, bool is2v2, string headerText, string? selfName)
+    {
         var rois = is2v2 ? Cards2v2 : Cards1v1;
         var cards = new List<CardScan>(rois.Length);
         for (var i = 0; i < rois.Length; i++)
@@ -58,11 +140,19 @@ static class VsDetector
         return new DetectionResult(true, is2v2, headerText, cards, opponents, opponents.Select(o => o.Name).ToList());
     }
 
-    /// <summary>Offline verification entry point: runs exact same ROI cropping + OCR pipeline on a saved screenshot.</summary>
+    /// <summary>Offline verification entry point: runs exact same ROI cropping + dark pre-check + OCR pipeline on a saved screenshot.</summary>
     public static async Task<DetectionResult> AnalyzeImageAsync(Bitmap fullImage, string? selfName)
     {
         var vp = WindowMonitor.Compute16x9Viewport(new Rectangle(0, 0, fullImage.Width, fullImage.Height));
         using var headerBmp = ScreenCapture.CropFromBitmap(fullImage, WindowMonitor.NormToPixels(vp, HeaderRoi.X, HeaderRoi.Y, HeaderRoi.W, HeaderRoi.H));
+        var topDark = HasDarkNavyStrip(headerBmp, 0.28);
+        if (!topDark)
+        {
+            using var botBmp = ScreenCapture.CropFromBitmap(fullImage, WindowMonitor.NormToPixels(vp, BottomStripRoi.X, BottomStripRoi.Y, BottomStripRoi.W, BottomStripRoi.H));
+            if (!HasDarkNavyStrip(botBmp, 0.42))
+                return new DetectionResult(false, false, "", new(), new(), new());
+        }
+
         var headerText = await NameOcr.ReadRawTextAsync(headerBmp, scale: 2.5f);
         if (!IsLoadingHeader(headerText, out var is2v2))
             return new DetectionResult(false, false, headerText, new(), new(), new());

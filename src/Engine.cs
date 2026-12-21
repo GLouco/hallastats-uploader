@@ -39,6 +39,8 @@ public sealed class Engine : IDisposable
 
     /// <summary>Fired after each successful upload (includes matchId and queued flag for post-match recap polling).</summary>
     public event Action<UploadedMatch>? Uploaded;
+    /// <summary>Fired immediately when a brand-new .replay file is first detected in the replay folder (e.g. match end).</summary>
+    public event Action<string>? ReplayDetected;
     public event Action? Changed;
 
     public Engine(Func<Config> config, State state)
@@ -92,7 +94,12 @@ public sealed class Engine : IDisposable
     void Touch(string path)
     {
         if (!path.EndsWith(".replay", StringComparison.OrdinalIgnoreCase)) return;
+        var isNew = !_pending.ContainsKey(path);
         _pending[path] = DateTime.UtcNow;
+        if (isNew && _config().BaselineDone)
+        {
+            try { ReplayDetected?.Invoke(path); } catch { }
+        }
     }
 
     /// <summary>Queues files the watcher may have missed. backfill: also files from before setup.</summary>

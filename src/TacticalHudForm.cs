@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.Runtime.InteropServices;
@@ -7,9 +8,9 @@ namespace HallaStatsUploader;
 
 /// <summary>
 /// Valorant-Tracker-style Alt+T Tactical HUD (100% native GDI+ WinForms — 0 WebView2 processes, instant toggle).
-/// Fully DPI-aware (1080p/1440p/4K), edge/corner drag-resizable via WM_NCHITTEST, auto-fits tightly to active tab
-/// content up to 82% of monitor height (ZERO bright white Windows scrollbars — uses clean dark mouse-wheel scrolling
-/// only if content exceeds viewport), and displays clear non-duplicated "RANKED ELO: Win +X / Loss -Y" stakes.
+/// Windows 11 rounded corners (DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND), fully rounded controls/cards/pills,
+/// DPI-aware, edge/corner drag-resizable via WM_NCHITTEST, auto-fits tightly with ZERO white scrollbars,
+/// and displays clear non-duplicated "RANKED ELO: Win +X / Loss -Y" stakes.
 /// </summary>
 sealed class TacticalHudForm : Form
 {
@@ -26,17 +27,6 @@ sealed class TacticalHudForm : Form
     const int HTBOTTOMLEFT = 16;
     const int HTBOTTOMRIGHT = 17;
 
-    static readonly Color BgDark = Color.FromArgb(9, 15, 30);
-    static readonly Color HeaderBg = Color.FromArgb(14, 23, 45);
-    static readonly Color PanelBg = Color.FromArgb(15, 25, 48);
-    static readonly Color BorderCol = Color.FromArgb(46, 78, 130);
-    static readonly Color TextMain = Color.FromArgb(242, 247, 255);
-    static readonly Color TextMuted = Color.FromArgb(148, 168, 204);
-    static readonly Color AccentCyan = Color.FromArgb(34, 211, 238);
-    static readonly Color AccentGreen = Color.FromArgb(52, 211, 153);
-    static readonly Color AccentRed = Color.FromArgb(248, 113, 113);
-    static readonly Color AccentAmber = Color.FromArgb(251, 191, 36);
-
     readonly Func<Config> _getConfig;
     readonly Api _api;
     readonly ScoutController _scout;
@@ -46,18 +36,19 @@ sealed class TacticalHudForm : Form
 
     readonly Panel _header;
     readonly Label _footer;
-    readonly Button _tabLive;
-    readonly Button _tabSession;
-    readonly Button _tabCombos;
+    readonly RoundedButton _tabLive;
+    readonly RoundedButton _tabSession;
+    readonly RoundedButton _tabCombos;
     readonly Panel _livePane;
     readonly Panel _sessionPane;
     readonly Panel _combosPane;
 
     // Live Match tab controls
     readonly Panel _searchBar;
+    readonly RoundedSearchBox _searchBoxWrap;
     readonly TextBox _searchBox;
-    readonly Button _searchBtn;
-    readonly Button _scanBtn;
+    readonly RoundedButton _searchBtn;
+    readonly RoundedButton _scanBtn;
     readonly Label _liveStatus;
     readonly StakesHeaderPanel _stakesBar;
     readonly DarkScrollPanel _liveScroll;
@@ -104,55 +95,55 @@ sealed class TacticalHudForm : Form
         ShowInTaskbar = false;
         KeyPreview = true;
         DoubleBuffered = true;
-        BackColor = BgDark;
-        ForeColor = TextMain;
+        BackColor = OverlayTheme.BgWindow;
+        ForeColor = OverlayTheme.TextPrimary;
         Font = new Font("Segoe UI", 9.5f);
-        Opacity = 0.96;
+        Opacity = 0.97;
         Padding = new Padding(2);
 
         var s = DpiScale;
         int Px(float v) => (int)Math.Round(v * s);
 
-        MinimumSize = new Size(Px(620), Px(340));
-        Size = new Size(Px(680), Px(400));
+        MinimumSize = new Size(Px(640), Px(340));
+        Size = new Size(Px(700), Px(420));
 
         // ---- TOP HEADER ----
         _header = new Panel
         {
             Dock = DockStyle.Top,
-            Height = Px(44),
-            BackColor = HeaderBg,
-            Padding = new Padding(Px(12), 0, Px(8), 0),
+            Height = Px(48),
+            BackColor = OverlayTheme.BgHeader,
+            Padding = new Padding(Px(14), 0, Px(10), 0),
             Cursor = Cursors.SizeAll,
         };
         _header.MouseDown += DragStart;
         _header.Paint += (_, e) =>
         {
-            using var pen = new Pen(BorderCol);
+            using var pen = new Pen(OverlayTheme.BorderSubtle);
             e.Graphics.DrawLine(pen, 0, _header.Height - 1, _header.Width, _header.Height - 1);
         };
 
         var brand = new Label
         {
             Text = "HALLASTATS",
-            ForeColor = AccentCyan,
-            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+            ForeColor = OverlayTheme.AccentCyan,
+            Font = new Font("Segoe UI", 10.2f, FontStyle.Bold),
             AutoSize = true,
-            Location = new Point(Px(12), Px(12)),
+            Location = new Point(Px(14), Px(14)),
             Cursor = Cursors.SizeAll,
         };
         brand.MouseDown += DragStart;
 
         var tabsFlow = new FlowLayoutPanel
         {
-            Location = new Point(Px(122), Px(8)),
+            Location = new Point(Px(126), Px(9)),
             AutoSize = true,
             WrapContents = false,
             BackColor = Color.Transparent,
         };
-        _tabLive = MakeTabBtn("Live Match", Px(28), () => SelectTab(0));
-        _tabSession = MakeTabBtn("Session", Px(28), () => SelectTab(1));
-        _tabCombos = MakeTabBtn("Combos", Px(28), () => SelectTab(2));
+        _tabLive = MakeTabBtn("Live Match", Px(96), Px(30), () => SelectTab(0));
+        _tabSession = MakeTabBtn("Session", Px(82), Px(30), () => SelectTab(1));
+        _tabCombos = MakeTabBtn("Combos", Px(82), Px(30), () => SelectTab(2));
         tabsFlow.Controls.AddRange([_tabLive, _tabSession, _tabCombos]);
 
         var rightBtns = new FlowLayoutPanel
@@ -160,11 +151,11 @@ sealed class TacticalHudForm : Form
             Dock = DockStyle.Right,
             AutoSize = true,
             WrapContents = false,
-            Padding = new Padding(0, Px(8), 0, 0),
+            Padding = new Padding(0, Px(9), 0, 0),
             BackColor = Color.Transparent,
         };
-        var fullBtn = MakeMiniBtn("Full App", Px(78), Px(27), () => { HideAndRestoreFocus(restoreFocus: false); _onOpenMainPath("/"); });
-        var closeBtn = MakeMiniBtn("×", Px(28), Px(27), () => HideAndRestoreFocus());
+        var fullBtn = MakeMiniBtn("Full App", Px(82), Px(29), () => { HideAndRestoreFocus(restoreFocus: false); _onOpenMainPath("/"); });
+        var closeBtn = MakeMiniBtn("×", Px(30), Px(29), () => HideAndRestoreFocus());
         rightBtns.Controls.AddRange([fullBtn, closeBtn]);
 
         _header.Controls.Add(rightBtns);
@@ -172,18 +163,14 @@ sealed class TacticalHudForm : Form
         _header.Controls.Add(brand);
 
         // ---- TAB 1: LIVE MATCH ----
-        _livePane = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Px(14), Px(10), Px(14), Px(8)), BackColor = BgDark };
-        _searchBar = new Panel { Dock = DockStyle.Top, Height = Px(34), BackColor = Color.Transparent };
-        _searchBox = new TextBox
+        _livePane = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Px(14), Px(10), Px(14), Px(8)), BackColor = OverlayTheme.BgWindow };
+        _searchBar = new Panel { Dock = DockStyle.Top, Height = Px(38), BackColor = Color.Transparent };
+        _searchBoxWrap = new RoundedSearchBox("Scout player (e.g. zjon906:Caspian or Froidement) + Enter…")
         {
-            Location = new Point(0, Px(3)),
-            Width = Px(410),
-            BackColor = PanelBg,
-            ForeColor = TextMain,
-            BorderStyle = BorderStyle.FixedSingle,
-            PlaceholderText = "Scout player (e.g. zjon906:Caspian or Froidement) + Enter…",
-            Font = new Font("Segoe UI", 9.5f),
+            Location = new Point(0, Px(2)),
+            Size = new Size(Px(420), Px(32)),
         };
+        _searchBox = _searchBoxWrap.InnerTextBox;
         _searchBox.KeyDown += (_, e) =>
         {
             if (e.KeyCode == Keys.Enter)
@@ -192,15 +179,15 @@ sealed class TacticalHudForm : Form
                 _ = RunManualSearchAsync();
             }
         };
-        _searchBtn = MakeAccentBtn("Scout", Px(72), Px(28), () => _ = RunManualSearchAsync());
-        _scanBtn = MakeMiniBtn("Scout Screen (Alt+S)", Px(152), Px(28), () => _ = RunScreenScanAsync());
-        _searchBar.Controls.AddRange([_searchBox, _searchBtn, _scanBtn]);
+        _searchBtn = MakeAccentBtn("Scout", Px(76), Px(32), () => _ = RunManualSearchAsync());
+        _scanBtn = MakeMiniBtn("Scout Screen (Alt+S)", Px(156), Px(32), () => _ = RunScreenScanAsync());
+        _searchBar.Controls.AddRange([_searchBoxWrap, _searchBtn, _scanBtn]);
 
         _liveStatus = new Label
         {
             Dock = DockStyle.Top,
             Height = Px(22),
-            ForeColor = TextMuted,
+            ForeColor = OverlayTheme.TextMuted,
             Font = new Font("Segoe UI", 8.4f),
             Text = "Auto-scouts Brawlhalla loading screens · Type Name or Name:Legend above.",
         };
@@ -215,7 +202,7 @@ sealed class TacticalHudForm : Form
         _liveScroll = new DarkScrollPanel
         {
             Dock = DockStyle.Fill,
-            BackColor = BgDark,
+            BackColor = OverlayTheme.BgWindow,
             ItemGap = Px(10),
             TopPadding = Px(6),
         };
@@ -226,34 +213,34 @@ sealed class TacticalHudForm : Form
         _livePane.Controls.Add(_searchBar);
 
         // ---- TAB 2: SESSION ----
-        _sessionPane = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Px(14), Px(10), Px(14), Px(8)), BackColor = BgDark, Visible = false };
-        _sessHeader = new Panel { Dock = DockStyle.Top, Height = Px(30), BackColor = Color.Transparent };
+        _sessionPane = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Px(14), Px(10), Px(14), Px(8)), BackColor = OverlayTheme.BgWindow, Visible = false };
+        _sessHeader = new Panel { Dock = DockStyle.Top, Height = Px(32), BackColor = Color.Transparent };
         _sessSub = new Label
         {
             Text = "Today's active session",
-            ForeColor = TextMuted,
-            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+            ForeColor = OverlayTheme.TextMuted,
+            Font = new Font("Segoe UI", 9.2f, FontStyle.Bold),
             AutoSize = true,
-            Location = new Point(0, Px(5)),
+            Location = new Point(0, Px(6)),
         };
-        var refreshSess = MakeMiniBtn("↻ Refresh", Px(86), Px(26), () => _ = LoadSessionAsync());
+        var refreshSess = MakeMiniBtn("↻ Refresh", Px(90), Px(28), () => _ = LoadSessionAsync());
         refreshSess.Dock = DockStyle.Right;
         _sessHeader.Controls.Add(refreshSess);
         _sessHeader.Controls.Add(_sessSub);
 
-        _kpiRow = new Panel { Dock = DockStyle.Top, Height = Px(70), BackColor = Color.Transparent, Padding = new Padding(0, Px(4), 0, Px(6)) };
-        (_sessRecord, var kpi1) = MakeKpiTile("RECORD", "0W - 0L", Px(60));
-        (_sessElo, var kpi2) = MakeKpiTile("CURRENT ELO", "—", Px(60));
-        (_sessGrade, var kpi3) = MakeKpiTile("AVG GRADE", "—", Px(60));
-        (_sessStreak, var kpi4) = MakeKpiTile("MOMENTUM", "—", Px(60));
+        _kpiRow = new Panel { Dock = DockStyle.Top, Height = Px(74), BackColor = Color.Transparent, Padding = new Padding(0, Px(6), 0, Px(6)) };
+        (_sessRecord, var kpi1) = MakeKpiTile("RECORD", "0W - 0L", Px(62));
+        (_sessElo, var kpi2) = MakeKpiTile("CURRENT ELO", "—", Px(62));
+        (_sessGrade, var kpi3) = MakeKpiTile("AVG GRADE", "—", Px(62));
+        (_sessStreak, var kpi4) = MakeKpiTile("MOMENTUM", "—", Px(62));
         _kpiTiles.AddRange([kpi1, kpi2, kpi3, kpi4]);
         _kpiRow.Controls.AddRange([kpi1, kpi2, kpi3, kpi4]);
 
         _sessScroll = new DarkScrollPanel
         {
             Dock = DockStyle.Fill,
-            BackColor = BgDark,
-            ItemGap = Px(6),
+            BackColor = OverlayTheme.BgWindow,
+            ItemGap = Px(7),
             TopPadding = Px(4),
         };
 
@@ -262,36 +249,46 @@ sealed class TacticalHudForm : Form
         _sessionPane.Controls.Add(_sessHeader);
 
         // ---- TAB 3: COMBOS ----
-        _combosPane = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Px(14), Px(12), Px(14), Px(10)), BackColor = BgDark, Visible = false };
+        _combosPane = new Panel { Dock = DockStyle.Fill, Padding = new Padding(Px(14), Px(12), Px(14), Px(10)), BackColor = OverlayTheme.BgWindow, Visible = false };
         _comboCard = new Panel
         {
             Dock = DockStyle.Top,
-            Height = Px(160),
-            BackColor = PanelBg,
+            Height = Px(162),
+            BackColor = OverlayTheme.BgWindow,
             Padding = new Padding(Px(16)),
         };
-        _comboCard.Paint += (_, e) => { using var p = new Pen(BorderCol); e.Graphics.DrawRectangle(p, 0, 0, _comboCard.Width - 1, _comboCard.Height - 1); };
+        _comboCard.Paint += (_, e) =>
+        {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            OverlayTheme.FillRoundedCard(
+                e.Graphics,
+                new RectangleF(0.5f, 0.5f, _comboCard.Width - 1.5f, _comboCard.Height - 1.5f),
+                14f * DpiScale,
+                OverlayTheme.BgCardTop, OverlayTheme.BgCardBot, OverlayTheme.BorderSubtle);
+        };
         _comboCard.Controls.Add(new Label
         {
             Text = "2v2 Team Combo Codex & Live Queue",
-            ForeColor = TextMain,
+            ForeColor = OverlayTheme.TextPrimary,
+            BackColor = Color.Transparent,
             Font = new Font("Segoe UI", 12f, FontStyle.Bold),
             AutoSize = true,
-            Location = new Point(Px(16), Px(14)),
+            Location = new Point(Px(18), Px(16)),
         });
         _comboCard.Controls.Add(new Label
         {
             Text = "Jump straight into the compact borderless Combo Codex or Live Ranked Queue without leaving Brawlhalla.",
-            ForeColor = TextMuted,
-            MaximumSize = new Size(Px(600), 0),
+            ForeColor = OverlayTheme.TextMuted,
+            BackColor = Color.Transparent,
+            MaximumSize = new Size(Px(620), 0),
             AutoSize = true,
-            Location = new Point(Px(16), Px(44)),
+            Location = new Point(Px(18), Px(46)),
         });
 
         var btnFlow = new FlowLayoutPanel
         {
-            Location = new Point(Px(14), Px(88)),
-            Size = new Size(Px(620), Px(42)),
+            Location = new Point(Px(16), Px(92)),
+            Size = new Size(Px(630), Px(42)),
             WrapContents = false,
             BackColor = Color.Transparent,
         };
@@ -301,13 +298,13 @@ sealed class TacticalHudForm : Form
             _onOpenCodexOverlay();
         });
         openCodexBtn.Margin = new Padding(0, 0, Px(8), 0);
-        var openQueueBtn = MakeMiniBtn("Live Ranked Queue", Px(152), Px(34), () =>
+        var openQueueBtn = MakeMiniBtn("Live Ranked Queue", Px(154), Px(34), () =>
         {
             HideAndRestoreFocus(restoreFocus: false);
             _onOpenQueueOverlay();
         });
         openQueueBtn.Margin = new Padding(0, 0, Px(8), 0);
-        var openFullCodex = MakeMiniBtn("Open Full Codex ↗", Px(156), Px(34), () =>
+        var openFullCodex = MakeMiniBtn("Open Full Codex ↗", Px(158), Px(34), () =>
         {
             HideAndRestoreFocus(restoreFocus: false);
             _onOpenMainPath("/combos");
@@ -320,21 +317,22 @@ sealed class TacticalHudForm : Form
         _footer = new Label
         {
             Dock = DockStyle.Bottom,
-            Height = Px(24),
-            BackColor = HeaderBg,
-            ForeColor = Color.FromArgb(126, 148, 186),
+            Height = Px(26),
+            BackColor = OverlayTheme.BgHeader,
+            ForeColor = Color.FromArgb(128, 150, 188),
             Font = new Font("Segoe UI", 8f),
             TextAlign = ContentAlignment.MiddleCenter,
             Text = "Esc or Alt+T to hide · Drag edges/corners to resize · 100% EAC-Safe",
         };
         _footer.Paint += (_, e) =>
         {
-            // Subtle 3-dot diagonal resize grip in bottom-right corner
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
+            using var topLine = new Pen(Color.FromArgb(32, 54, 92));
+            g.DrawLine(topLine, 0, 0, _footer.Width, 0);
             using var b = new SolidBrush(Color.FromArgb(120, 148, 168, 204));
-            var rx = _footer.Width - 6;
-            var ry = _footer.Height - 6;
+            var rx = _footer.Width - 8;
+            var ry = _footer.Height - 7;
             for (var row = 0; row < 3; row++)
                 for (var col = 0; col <= row; col++)
                     g.FillEllipse(b, rx - col * 4, ry - (2 - row) * 4, 2.4f, 2.4f);
@@ -345,12 +343,6 @@ sealed class TacticalHudForm : Form
         Controls.Add(_combosPane);
         Controls.Add(_footer);
         Controls.Add(_header);
-
-        Paint += (_, e) =>
-        {
-            using var pen = new Pen(BorderCol, 1.5f);
-            e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
-        };
 
         Resize += (_, _) =>
         {
@@ -379,6 +371,12 @@ sealed class TacticalHudForm : Form
     float DpiScale => DeviceDpi > 0 ? DeviceDpi / 96f : 1f;
     int S(float logical) => (int)Math.Round(logical * DpiScale);
 
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        OverlayTheme.ApplyRoundedWindow(Handle, OverlayTheme.BorderBright);
+    }
+
     protected override CreateParams CreateParams
     {
         get
@@ -389,7 +387,6 @@ sealed class TacticalHudForm : Form
         }
     }
 
-    /// <summary>Frameless edge & corner hit-testing (8px edges, 16px corners) so the user can freely drag-resize.</summary>
     protected override void WndProc(ref Message m)
     {
         if (m.Msg == WM_NCHITTEST)
@@ -414,83 +411,94 @@ sealed class TacticalHudForm : Form
         base.WndProc(ref m);
     }
 
-    static Button MakeTabBtn(string text, int h, Action onClick)
+    static RoundedButton MakeTabBtn(string text, int w, int h, Action onClick)
     {
-        var b = new Button
+        var b = new RoundedButton
         {
             Text = text,
-            AutoSize = true,
-            Height = h,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = PanelBg,
-            ForeColor = TextMuted,
+            Size = new Size(w, h),
+            CornerRadius = 9f,
+            FillColor = Color.FromArgb(18, 30, 56),
+            HoverFillColor = Color.FromArgb(26, 44, 80),
+            BorderColor = OverlayTheme.BorderSubtle,
+            HoverBorderColor = OverlayTheme.AccentCyan,
+            ForeColor = OverlayTheme.TextMuted,
             Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
-            Cursor = Cursors.Hand,
             Margin = new Padding(0, 0, 6, 0),
-            Padding = new Padding(10, 0, 10, 0),
         };
-        b.FlatAppearance.BorderColor = BorderCol;
         b.Click += (_, _) => onClick();
         return b;
     }
 
-    static Button MakeMiniBtn(string text, int w, int h, Action onClick)
+    static RoundedButton MakeMiniBtn(string text, int w, int h, Action onClick)
     {
-        var b = new Button
+        var b = new RoundedButton
         {
             Text = text,
-            AutoSize = false,
             Size = new Size(w, h),
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(22, 36, 66),
-            ForeColor = TextMain,
+            CornerRadius = 9f,
+            FillColor = Color.FromArgb(22, 36, 66),
+            HoverFillColor = Color.FromArgb(32, 54, 96),
+            BorderColor = OverlayTheme.BorderSubtle,
+            HoverBorderColor = OverlayTheme.AccentCyan,
+            ForeColor = OverlayTheme.TextPrimary,
             Font = new Font("Segoe UI", 8.4f, FontStyle.Bold),
-            Cursor = Cursors.Hand,
-            Margin = new Padding(4, 0, 0, 0),
+            Margin = new Padding(5, 0, 0, 0),
         };
-        b.FlatAppearance.BorderColor = BorderCol;
         b.Click += (_, _) => onClick();
         return b;
     }
 
-    static Button MakeAccentBtn(string text, int w, int h, Action onClick)
+    static RoundedButton MakeAccentBtn(string text, int w, int h, Action onClick)
     {
-        var b = new Button
+        var b = new RoundedButton
         {
             Text = text,
             Size = new Size(w, h),
-            FlatStyle = FlatStyle.Flat,
-            BackColor = AccentCyan,
+            CornerRadius = 9f,
+            FillColor = OverlayTheme.AccentCyan,
+            HoverFillColor = Color.FromArgb(80, 226, 248),
+            BorderColor = OverlayTheme.AccentCyan,
+            HoverBorderColor = Color.FromArgb(140, 238, 255),
             ForeColor = Color.FromArgb(6, 16, 30),
             Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
-            Cursor = Cursors.Hand,
         };
-        b.FlatAppearance.BorderSize = 0;
         b.Click += (_, _) => onClick();
         return b;
     }
 
     static (Label ValueLabel, Panel Tile) MakeKpiTile(string title, string initial, int height)
     {
-        var p = new Panel { Height = height, BackColor = PanelBg };
-        p.Paint += (_, e) => { using var pen = new Pen(BorderCol); e.Graphics.DrawRectangle(pen, 0, 0, p.Width - 1, p.Height - 1); };
+        var p = new Panel { Height = height, BackColor = OverlayTheme.BgWindow };
+        p.Paint += (_, e) =>
+        {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            var s = p.DeviceDpi > 0 ? p.DeviceDpi / 96f : 1f;
+            OverlayTheme.FillRoundedCard(
+                e.Graphics,
+                new RectangleF(0.5f, 0.5f, p.Width - 1.5f, p.Height - 1.5f),
+                11f * s,
+                OverlayTheme.BgCardTop, OverlayTheme.BgCardBot, OverlayTheme.BorderSubtle);
+        };
         p.Controls.Add(new Label
         {
             Text = title,
-            ForeColor = TextMuted,
+            ForeColor = OverlayTheme.TextMuted,
+            BackColor = Color.Transparent,
             Font = new Font("Segoe UI", 7.2f, FontStyle.Bold),
             AutoSize = true,
-            Location = new Point(10, 7),
+            Location = new Point(12, 8),
         });
         var val = new Label
         {
             Text = initial,
-            ForeColor = TextMain,
-            Font = new Font("Segoe UI", 11f, FontStyle.Bold),
+            ForeColor = OverlayTheme.TextPrimary,
+            BackColor = Color.Transparent,
+            Font = new Font("Segoe UI", 11.2f, FontStyle.Bold),
             AutoSize = false,
             Dock = DockStyle.Bottom,
             Height = height - 24,
-            Padding = new Padding(10, 0, 6, 4),
+            Padding = new Padding(12, 0, 6, 4),
             AutoEllipsis = true,
         };
         p.Controls.Add(val);
@@ -507,14 +515,12 @@ sealed class TacticalHudForm : Form
 
     void LayoutInnerControls()
     {
-        // Search bar responsive width
         var barW = Math.Max(300, _searchBar.ClientSize.Width);
-        var gap = S(6);
+        var gap = S(7);
         _scanBtn.Location = new Point(barW - _scanBtn.Width, S(2));
         _searchBtn.Location = new Point(_scanBtn.Left - _searchBtn.Width - gap, S(2));
-        _searchBox.Width = Math.Max(140, _searchBtn.Left - gap);
+        _searchBoxWrap.Width = Math.Max(140, _searchBtn.Left - gap);
 
-        // Session KPI 4-column equal width
         if (_kpiTiles.Count == 4 && _kpiRow.ClientSize.Width > 200)
         {
             var kGap = S(8);
@@ -523,11 +529,11 @@ sealed class TacticalHudForm : Form
             for (var i = 0; i < 4; i++)
             {
                 _kpiTiles[i].Location = new Point(i * (tileW + kGap), _kpiRow.Padding.Top);
-                _kpiTiles[i].Size = new Size(tileW, Math.Max(44, tileH));
+                _kpiTiles[i].Size = new Size(tileW, Math.Max(46, tileH));
+                _kpiTiles[i].Invalidate();
             }
         }
 
-        // Reflow cards & match rows cleanly to current scroll container width
         _liveScroll.ReflowChildren();
         _sessScroll.ReflowChildren();
     }
@@ -607,10 +613,13 @@ sealed class TacticalHudForm : Form
         else FitHeightToActiveTab(forceAutoFit: !_userResizedHeight);
     }
 
-    static void StyleTab(Button b, bool active)
+    static void StyleTab(RoundedButton b, bool active)
     {
-        b.BackColor = active ? AccentCyan : PanelBg;
-        b.ForeColor = active ? Color.FromArgb(6, 16, 30) : TextMuted;
+        b.FillColor = active ? OverlayTheme.AccentCyan : Color.FromArgb(18, 30, 56);
+        b.HoverFillColor = active ? Color.FromArgb(72, 224, 246) : Color.FromArgb(26, 44, 80);
+        b.BorderColor = active ? OverlayTheme.AccentCyan : OverlayTheme.BorderSubtle;
+        b.ForeColor = active ? Color.FromArgb(6, 16, 30) : OverlayTheme.TextMuted;
+        b.Invalidate();
     }
 
     void FitHeightToActiveTab(bool forceAutoFit = true)
@@ -623,14 +632,13 @@ sealed class TacticalHudForm : Form
         int desired = _activeTab switch
         {
             0 => chromeH + _livePane.Padding.Vertical + _searchBar.Height + _liveStatus.Height +
-                 (_stakesBar.Visible ? _stakesBar.Height : 0) + _liveScroll.TotalContentHeight + S(8),
+                 (_stakesBar.Visible ? _stakesBar.Height : 0) + _liveScroll.TotalContentHeight + S(10),
             1 => chromeH + _sessionPane.Padding.Vertical + _sessHeader.Height + _kpiRow.Height +
-                 _sessScroll.TotalContentHeight + S(8),
-            _ => chromeH + _combosPane.Padding.Vertical + _comboCard.Height + S(8),
+                 _sessScroll.TotalContentHeight + S(10),
+            _ => chromeH + _combosPane.Padding.Vertical + _comboCard.Height + S(10),
         };
 
         var targetH = Math.Clamp(desired, MinimumSize.Height, maxH);
-        // Never shrink below content if auto-fitting; if user manually enlarged, keep at least content height unless they shrank it explicitly
         if (!forceAutoFit && Height >= targetH) return;
 
         _programmaticResize = true;
@@ -676,14 +684,14 @@ sealed class TacticalHudForm : Form
         }
 
         var items = new List<Control>();
-        var cardW = Math.Max(S(560), ClientSize.Width - _livePane.Padding.Horizontal - Padding.Horizontal);
+        var cardW = Math.Max(S(580), ClientSize.Width - _livePane.Padding.Horizontal - Padding.Horizontal);
 
         if (players.Count == 0)
         {
             items.Add(new Label
             {
                 Text = "No opponents scouted yet — queue a match in Borderless Windowed for live loading-screen cards, press Alt+S, or search any player above (supports Name:Legend).",
-                ForeColor = TextMuted,
+                ForeColor = OverlayTheme.TextMuted,
                 MaximumSize = new Size(cardW - 8, 0),
                 AutoSize = true,
                 Padding = new Padding(2, S(10), 2, S(8)),
@@ -693,7 +701,6 @@ sealed class TacticalHudForm : Form
         {
             foreach (var p in players)
             {
-                // showInlineStakes: false -> stakes are shown ONCE cleanly in the top StakesHeaderPanel
                 items.Add(new EsportsCardPanel(p, cardW, showInlineStakes: false, onOpenProfile: path =>
                 {
                     HideAndRestoreFocus(restoreFocus: false);
@@ -772,31 +779,31 @@ sealed class TacticalHudForm : Form
             var pk = s.PeakElo is int pke && pke > 0 ? $" · Peak {pke:N0}" : "";
             _sessSub.Text = $"{who}{reg}{pk}";
             _sessRecord.Text = $"{s.SessionWins}W - {s.SessionLosses}L";
-            _sessRecord.ForeColor = s.SessionWins >= s.SessionLosses ? AccentGreen : AccentRed;
+            _sessRecord.ForeColor = s.SessionWins >= s.SessionLosses ? OverlayTheme.AccentGreen : OverlayTheme.AccentRed;
 
             _sessElo.Text = s.Elo is int elo ? $"{elo:N0}" : "Unranked";
-            _sessElo.ForeColor = AccentCyan;
+            _sessElo.ForeColor = OverlayTheme.AccentCyan;
 
             _sessGrade.Text = !string.IsNullOrWhiteSpace(s.AvgGrade)
                 ? (s.AvgScore is int sc ? $"{s.AvgGrade} ({sc})" : $"Grade {s.AvgGrade}")
                 : "—";
-            _sessGrade.ForeColor = !string.IsNullOrWhiteSpace(s.AvgGrade) ? EsportsCardPanel.GradeColor(s.AvgGrade!) : TextMuted;
+            _sessGrade.ForeColor = !string.IsNullOrWhiteSpace(s.AvgGrade) ? EsportsCardPanel.GradeColor(s.AvgGrade!) : OverlayTheme.TextMuted;
 
-            if (s.Streak >= 2) { _sessStreak.Text = $"🔥 {s.Streak}W Streak"; _sessStreak.ForeColor = AccentGreen; }
-            else if (s.Streak <= -3) { _sessStreak.Text = $"⚠ {Math.Abs(s.Streak)}L Tilt"; _sessStreak.ForeColor = AccentRed; }
-            else if (s.Streak <= -2) { _sessStreak.Text = $"{Math.Abs(s.Streak)}L Slide"; _sessStreak.ForeColor = AccentAmber; }
-            else if (s.Streak == 1) { _sessStreak.Text = "1W"; _sessStreak.ForeColor = AccentGreen; }
-            else if (s.Streak == -1) { _sessStreak.Text = "1L"; _sessStreak.ForeColor = AccentAmber; }
-            else { _sessStreak.Text = "Fresh"; _sessStreak.ForeColor = TextMuted; }
+            if (s.Streak >= 2) { _sessStreak.Text = $"🔥 {s.Streak}W Streak"; _sessStreak.ForeColor = OverlayTheme.AccentGreen; }
+            else if (s.Streak <= -3) { _sessStreak.Text = $"⚠ {Math.Abs(s.Streak)}L Tilt"; _sessStreak.ForeColor = OverlayTheme.AccentRed; }
+            else if (s.Streak <= -2) { _sessStreak.Text = $"{Math.Abs(s.Streak)}L Slide"; _sessStreak.ForeColor = OverlayTheme.AccentAmber; }
+            else if (s.Streak == 1) { _sessStreak.Text = "1W"; _sessStreak.ForeColor = OverlayTheme.AccentGreen; }
+            else if (s.Streak == -1) { _sessStreak.Text = "1L"; _sessStreak.ForeColor = OverlayTheme.AccentAmber; }
+            else { _sessStreak.Text = "Fresh"; _sessStreak.ForeColor = OverlayTheme.TextMuted; }
 
-            var rowW = Math.Max(S(560), ClientSize.Width - _sessionPane.Padding.Horizontal - Padding.Horizontal);
+            var rowW = Math.Max(S(580), ClientSize.Width - _sessionPane.Padding.Horizontal - Padding.Horizontal);
             var items = new List<Control>();
             if (s.RecentMatches.Count == 0)
             {
                 items.Add(new Label
                 {
                     Text = "No matches in the last 4 hours — finish a match and auto-upload populates your live session here.",
-                    ForeColor = TextMuted,
+                    ForeColor = OverlayTheme.TextMuted,
                     MaximumSize = new Size(rowW - 8, 0),
                     AutoSize = true,
                     Padding = new Padding(2, S(10), 2, S(8)),
@@ -815,90 +822,14 @@ sealed class TacticalHudForm : Form
         }
     }
 
-    Panel BuildMatchRow(SessionMatchItem m, int width)
+    Control BuildMatchRow(SessionMatchItem m, int width)
     {
-        var rowH = S(42);
-        var row = new Panel
-        {
-            Size = new Size(width, rowH),
-            BackColor = PanelBg,
-            Cursor = Cursors.Hand,
-        };
-        var resCol = m.Won switch { true => AccentGreen, false => AccentRed, null => TextMuted };
-        row.Paint += (_, e) =>
-        {
-            using var pen = new Pen(BorderCol);
-            e.Graphics.DrawRectangle(pen, 0, 0, row.Width - 1, row.Height - 1);
-            using var stripe = new SolidBrush(resCol);
-            e.Graphics.FillRectangle(stripe, 0, 0, 3, row.Height);
-        };
-
-        var badge = new Label
-        {
-            Text = m.Won switch { true => "W", false => "L", null => "·" },
-            ForeColor = Color.FromArgb(8, 14, 28),
-            BackColor = resCol,
-            Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
-            TextAlign = ContentAlignment.MiddleCenter,
-            Size = new Size(S(26), S(24)),
-            Location = new Point(S(10), (rowH - S(24)) / 2),
-            Cursor = Cursors.Hand,
-        };
-
-        var lblAgo = new Label
-        {
-            Text = FormatAgo(m.PlayedAt),
-            ForeColor = TextMuted,
-            Font = new Font("Segoe UI", 8.2f),
-            TextAlign = ContentAlignment.MiddleRight,
-            Dock = DockStyle.Right,
-            Width = S(84),
-            Padding = new Padding(0, 0, S(10), 0),
-            Cursor = Cursors.Hand,
-        };
-
-        var gradeTxt = !string.IsNullOrWhiteSpace(m.Grade)
-            ? (m.Score is int sc ? $"{m.Grade} ({sc})" : m.Grade!)
-            : "Queued";
-        var lblGrade = new Label
-        {
-            Text = gradeTxt,
-            ForeColor = !string.IsNullOrWhiteSpace(m.Grade) ? EsportsCardPanel.GradeColor(m.Grade!) : TextMuted,
-            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
-            TextAlign = ContentAlignment.MiddleRight,
-            Dock = DockStyle.Right,
-            Width = S(88),
-            Cursor = Cursors.Hand,
-        };
-
-        var lblMain = new Label
-        {
-            Text = $"{m.Legend ?? "Match"} vs {m.OpponentName ?? "Opponent"}",
-            ForeColor = TextMain,
-            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
-            TextAlign = ContentAlignment.MiddleLeft,
-            Dock = DockStyle.Fill,
-            Padding = new Padding(S(44), 0, S(6), 0),
-            AutoEllipsis = true,
-            Cursor = Cursors.Hand,
-        };
-
-        void OpenMatch(object? _, EventArgs __)
+        var rowH = S(44);
+        var row = new RoundedMatchRow(m, width, rowH, () =>
         {
             HideAndRestoreFocus(restoreFocus: false);
             _onOpenMainPath($"/match/{m.Id}");
-        }
-
-        row.Click += OpenMatch;
-        badge.Click += OpenMatch;
-        lblMain.Click += OpenMatch;
-        lblGrade.Click += OpenMatch;
-        lblAgo.Click += OpenMatch;
-        row.Controls.Add(lblMain);
-        row.Controls.Add(lblGrade);
-        row.Controls.Add(lblAgo);
-        row.Controls.Add(badge);
-        badge.BringToFront();
+        });
         return row;
     }
 
@@ -968,19 +899,77 @@ sealed class TacticalHudForm : Form
         if (!IsDisposed) Close();
     }
 
-    /// <summary>
-    /// Clean dark mouse-wheel scroll panel with ZERO standard bright-white Windows scrollbars.
-    /// Paints a subtle 4px cyan/slate scroll thumb ONLY when content genuinely exceeds viewport height.
-    /// </summary>
+    sealed class RoundedMatchRow : Control
+    {
+        static readonly Font FontTitle = new("Segoe UI", 9.5f, FontStyle.Bold);
+        static readonly Font FontBadge = new("Segoe UI", 8.6f, FontStyle.Bold);
+        static readonly Font FontSub = new("Segoe UI", 8.2f);
+        readonly SessionMatchItem _m;
+        bool _hover;
+
+        public RoundedMatchRow(SessionMatchItem m, int width, int height, Action onClick)
+        {
+            _m = m;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            DoubleBuffered = true;
+            Size = new Size(width, height);
+            BackColor = OverlayTheme.BgWindow;
+            Cursor = Cursors.Hand;
+            Click += (_, _) => onClick();
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); _hover = true; Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); _hover = false; Invalidate(); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            var s = DeviceDpi > 0 ? DeviceDpi / 96f : 1f;
+
+            var resCol = _m.Won switch { true => OverlayTheme.AccentGreen, false => OverlayTheme.AccentRed, null => OverlayTheme.TextMuted };
+            var bounds = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            OverlayTheme.FillRoundedSolid(
+                g, bounds, 10f * s,
+                _hover ? Color.FromArgb(22, 36, 68) : OverlayTheme.BgCardBot,
+                _hover ? OverlayTheme.AccentCyan : OverlayTheme.BorderSubtle, 1f);
+
+            var badgeR = new RectangleF(10f * s, (Height - 24f * s) / 2f, 26f * s, 24f * s);
+            OverlayTheme.FillRoundedSolid(g, badgeR, 7f * s, resCol, resCol, 1f);
+            OverlayTheme.DrawCenteredText(g, _m.Won switch { true => "W", false => "L", null => "·" }, FontBadge, Color.FromArgb(8, 14, 28), badgeR);
+
+            var agoW = 76f * s;
+            var gradeW = 92f * s;
+            var agoR = new RectangleF(Width - agoW - 10f * s, 0, agoW, Height);
+            var gradeR = new RectangleF(agoR.Left - gradeW - 4f * s, 0, gradeW, Height);
+            var titleR = new RectangleF(badgeR.Right + 10f * s, 0, Math.Max(40f, gradeR.Left - badgeR.Right - 14f * s), Height);
+
+            using (var tb = new SolidBrush(OverlayTheme.TextPrimary))
+            using (var sf = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
+                g.DrawString($"{_m.Legend ?? "Match"} vs {_m.OpponentName ?? "Opponent"}", FontTitle, tb, titleR, sf);
+
+            var gradeTxt = !string.IsNullOrWhiteSpace(_m.Grade) ? (_m.Score is int sc ? $"{_m.Grade} ({sc})" : _m.Grade!) : "Queued";
+            var gradeCol = !string.IsNullOrWhiteSpace(_m.Grade) ? EsportsCardPanel.GradeColor(_m.Grade!) : OverlayTheme.TextMuted;
+            using (var gb = new SolidBrush(gradeCol))
+            using (var gsf = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
+                g.DrawString(gradeTxt, FontBadge, gb, gradeR, gsf);
+
+            using (var ab = new SolidBrush(OverlayTheme.TextMuted))
+            using (var asf = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
+                g.DrawString(FormatAgo(_m.PlayedAt), FontSub, ab, agoR, asf);
+        }
+    }
+
     sealed class DarkScrollPanel : Panel
     {
         readonly Panel _inner;
         int _scrollY;
         int _totalH;
 
-        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public int ItemGap { get; set; } = 10;
-        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public int TopPadding { get; set; } = 6;
         public int TotalContentHeight => _totalH;
 
@@ -1021,7 +1010,6 @@ sealed class TacticalHudForm : Form
                 else if (c is Label lbl)
                 {
                     lbl.MaximumSize = new Size(availW - 4, 0);
-                    lbl.Width = availW;
                 }
                 else
                 {
@@ -1031,7 +1019,7 @@ sealed class TacticalHudForm : Form
                 y += c.Height + ItemGap;
             }
             _totalH = _inner.Controls.Count > 0 ? y - ItemGap + 4 : 0;
-            _inner.Size = new Size(availW, Math.Max(ClientSize.Height, _totalH));
+            _inner.Size = new Size(availW, Math.Max(_totalH, ClientSize.Height));
             ClampScroll();
             Invalidate();
         }
@@ -1040,10 +1028,9 @@ sealed class TacticalHudForm : Form
 
         protected override void OnMouseWheel(MouseEventArgs e)
         {
-            base.OnMouseWheel(e);
             var maxScroll = Math.Max(0, _totalH - ClientSize.Height);
             if (maxScroll <= 0) return;
-            _scrollY = Math.Clamp(_scrollY - Math.Sign(e.Delta) * 44, 0, maxScroll);
+            _scrollY = Math.Clamp(_scrollY - e.Delta / 2, 0, maxScroll);
             _inner.Top = -_scrollY;
             Invalidate();
         }
@@ -1059,42 +1046,40 @@ sealed class TacticalHudForm : Form
         {
             base.OnPaint(e);
             var maxScroll = _totalH - ClientSize.Height;
-            if (maxScroll <= 0 || _totalH <= 0) return;
-
-            // Subtle dark-glass 4px scroll thumb on right edge
-            var g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
+            if (maxScroll <= 2 || ClientSize.Height <= 20) return;
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             var trackH = ClientSize.Height - 8;
-            var thumbH = Math.Max(28, (int)((double)ClientSize.Height / _totalH * trackH));
-            var thumbY = 4 + (int)((double)_scrollY / maxScroll * (trackH - thumbH));
-            using var path = EsportsCardPanel.RoundedRect(new RectangleF(ClientSize.Width - 5, thumbY, 4, thumbH), 2);
-            using var brush = new SolidBrush(Color.FromArgb(140, 56, 189, 248));
-            g.FillPath(brush, path);
+            var thumbH = Math.Max(28, (int)(trackH * (ClientSize.Height / (double)_totalH)));
+            var thumbY = 4 + (int)((trackH - thumbH) * (_scrollY / (double)maxScroll));
+            using var path = OverlayTheme.RoundedRect(new RectangleF(Width - 5, thumbY, 4, thumbH), 2f);
+            using var b = new SolidBrush(Color.FromArgb(110, 56, 189, 248));
+            e.Graphics.FillPath(b, path);
         }
     }
 
-    /// <summary>Compact custom-drawn YOU vs. OPPONENT matchup header with clear "RANKED ELO: Win +X / Loss -Y" label.</summary>
     sealed class StakesHeaderPanel : Control
     {
-        static readonly Font FontSide = new("Segoe UI", 9.6f, FontStyle.Bold);
-        static readonly Font FontStakes = new("Segoe UI", 9.5f, FontStyle.Bold);
-        static readonly Font FontMini = new("Segoe UI", 7f, FontStyle.Bold);
+        static readonly Font FontTiny = new("Segoe UI", 7.1f, FontStyle.Bold);
+        static readonly Font FontMain = new("Segoe UI", 9.6f, FontStyle.Bold);
+        static readonly Font FontStake = new("Segoe UI", 9.8f, FontStyle.Bold);
 
-        string _selfLabel = "You";
-        string _oppLabel = "Opponent";
+        string _selfName = "You";
+        int? _selfElo;
+        string _oppSummary = "Opponent";
         ScoutPredictedElo? _stakes;
 
         public StakesHeaderPanel()
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             DoubleBuffered = true;
-            BackColor = BgDark;
+            BackColor = OverlayTheme.BgWindow;
         }
 
         public void SetMatchup(string selfName, int? selfElo, string oppSummary, ScoutPredictedElo? stakes)
         {
-            _selfLabel = selfElo is int e ? $"{selfName} ({e:N0})" : selfName;
-            _oppLabel = oppSummary;
+            _selfName = selfName;
+            _selfElo = selfElo;
+            _oppSummary = oppSummary;
             _stakes = stakes;
             Invalidate();
         }
@@ -1107,56 +1092,49 @@ sealed class TacticalHudForm : Form
             var s = DeviceDpi > 0 ? DeviceDpi / 96f : 1f;
 
             var r = new RectangleF(0.5f, 2f * s, Width - 1.5f, Height - 6f * s);
-            using var path = EsportsCardPanel.RoundedRect(r, 8f * s);
-            using var bg = new LinearGradientBrush(r, Color.FromArgb(18, 30, 58), Color.FromArgb(12, 20, 40), LinearGradientMode.Horizontal);
-            using var pen = new Pen(BorderCol, 1f);
-            g.FillPath(bg, path);
-            g.DrawPath(pen, path);
+            OverlayTheme.FillRoundedCard(g, r, 11f * s, Color.FromArgb(16, 28, 54), Color.FromArgb(11, 19, 38), OverlayTheme.BorderSubtle);
 
-            var centerW = _stakes != null ? 210f * s : 46f * s;
-            var sideW = Math.Max(80f * s, (r.Width - centerW - 28f * s) / 2f);
+            var pad = 12f * s;
+            var leftText = _selfElo is int se ? $"{_selfName} ({se:N0})" : _selfName;
+            using (var lb = new SolidBrush(OverlayTheme.TextDim))
+                g.DrawString("YOU", FontTiny, lb, r.Left + pad, r.Top + 6f * s);
+            using (var tb = new SolidBrush(OverlayTheme.AccentCyan))
+                g.DrawString(leftText, FontMain, tb, r.Left + pad, r.Top + 18f * s);
 
-            using var leftBrush = new SolidBrush(AccentCyan);
-            using var rightBrush = new SolidBrush(TextMain);
-            using var miniBrush = new SolidBrush(TextMuted);
-
-            g.DrawString("YOU", FontMini, miniBrush, r.Left + 12f * s, r.Top + 5f * s);
-            g.DrawString(_selfLabel, FontSide, leftBrush, new RectangleF(r.Left + 12f * s, r.Top + 18f * s, sideW, 20f * s),
-                new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap });
-
-            var rightX = r.Right - sideW - 12f * s;
-            using var rAlign = new StringFormat { Alignment = StringAlignment.Far, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
-            g.DrawString("OPPONENT", FontMini, miniBrush, new RectangleF(rightX, r.Top + 5f * s, sideW, 14f * s), rAlign);
-            g.DrawString(_oppLabel, FontSide, rightBrush, new RectangleF(rightX, r.Top + 18f * s, sideW, 20f * s), rAlign);
-
-            var cRect = new RectangleF(r.Left + (r.Width - centerW) / 2f, r.Top + 5f * s, centerW, r.Height - 10f * s);
-            using var cp = EsportsCardPanel.RoundedRect(cRect, 6f * s);
-            using var cb = new SolidBrush(Color.FromArgb(10, 16, 30));
-            using var cpen = new Pen(Color.FromArgb(36, 58, 98), 1f);
-            g.FillPath(cb, cp);
-            g.DrawPath(cpen, cp);
-
-            using var sfCenter = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
-            if (_stakes != null)
+            using (var rsf = new StringFormat { Alignment = StringAlignment.Far, FormatFlags = StringFormatFlags.NoWrap })
             {
-                g.DrawString("RANKED ELO", FontMini, miniBrush, new RectangleF(cRect.Left, cRect.Top + 2f * s, cRect.Width, 12f * s), sfCenter);
-                var winTxt = $"Win +{_stakes.WinGain}";
-                var lossTxt = $"Loss -{_stakes.LossDrop}";
-                var wW = g.MeasureString(winTxt, FontStakes).Width;
-                var sW = g.MeasureString(" / ", FontStakes).Width;
-                var lW = g.MeasureString(lossTxt, FontStakes).Width;
-                var totW = wW + sW + lW;
-                var tx = cRect.Left + (cRect.Width - totW) / 2f;
-                var ty = cRect.Top + 15f * s;
-                using var gb = new SolidBrush(AccentGreen);
-                using var db = new SolidBrush(AccentRed);
-                g.DrawString(winTxt, FontStakes, gb, tx, ty);
-                g.DrawString(" / ", FontStakes, miniBrush, tx + wW, ty);
-                g.DrawString(lossTxt, FontStakes, db, tx + wW + sW, ty);
+                using var lb = new SolidBrush(OverlayTheme.TextDim);
+                g.DrawString("OPPONENT", FontTiny, lb, new RectangleF(r.Left, r.Top + 6f * s, r.Width - pad, 14f * s), rsf);
+                using var tb = new SolidBrush(OverlayTheme.TextPrimary);
+                g.DrawString(_oppSummary, FontMain, tb, new RectangleF(r.Left + r.Width * 0.56f, r.Top + 18f * s, r.Width * 0.44f - pad, 22f * s), rsf);
+            }
+
+            var midW = Math.Min(230f * s, r.Width * 0.40f);
+            var midR = new RectangleF(r.Left + (r.Width - midW) / 2f, r.Top + 4f * s, midW, r.Height - 8f * s);
+            OverlayTheme.FillRoundedSolid(g, midR, 9f * s, Color.FromArgb(10, 16, 32), Color.FromArgb(42, 68, 116), 1f);
+
+            if (_stakes is { } st)
+            {
+                using (var csf = new StringFormat { Alignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
+                using (var lb = new SolidBrush(OverlayTheme.TextMuted))
+                    g.DrawString("RANKED ELO", FontTiny, lb, new RectangleF(midR.X, midR.Y + 3f * s, midR.Width, 13f * s), csf);
+
+                var gain = $"Win +{st.WinGain}";
+                var sep = " / ";
+                var drop = $"Loss -{st.LossDrop}";
+                var w1 = g.MeasureString(gain, FontStake).Width;
+                var w2 = g.MeasureString(sep, FontMain).Width;
+                var w3 = g.MeasureString(drop, FontStake).Width;
+                var startX = midR.X + (midR.Width - (w1 + w2 + w3 - 8f * s)) / 2f;
+                var ty = midR.Y + 15f * s;
+
+                using (var gb = new SolidBrush(OverlayTheme.AccentGreen)) g.DrawString(gain, FontStake, gb, startX, ty);
+                using (var sb = new SolidBrush(OverlayTheme.TextDim)) g.DrawString(sep, FontMain, sb, startX + w1 - 4f * s, ty);
+                using (var db = new SolidBrush(OverlayTheme.AccentRed)) g.DrawString(drop, FontStake, db, startX + w1 + w2 - 8f * s, ty);
             }
             else
             {
-                g.DrawString("VS", FontSide, miniBrush, cRect, sfCenter);
+                OverlayTheme.DrawCenteredText(g, "VS", FontMain, OverlayTheme.TextMuted, midR);
             }
         }
     }

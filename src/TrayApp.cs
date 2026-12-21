@@ -27,6 +27,7 @@ sealed class TrayApp : ApplicationContext
     readonly ToolStripMenuItem _scoutItem;
     readonly ToolStripMenuItem _codexItem;
     readonly ToolStripMenuItem _autoScout = new("Auto-scout loading screens") { CheckOnClick = true };
+    readonly ToolStripMenuItem _podiumToggle = new("Post-match podium panels") { CheckOnClick = true };
     readonly ToolStripMenuItem _pause = new("Pause uploads") { CheckOnClick = true };
     readonly ToolStripMenuItem _startup = new("Start with Windows") { CheckOnClick = true };
     readonly ToolStripMenuItem _recapNotify = new("Post-match grade toasts") { CheckOnClick = true };
@@ -38,10 +39,12 @@ sealed class TrayApp : ApplicationContext
     readonly EventWaitHandle _showSignal = new(false, EventResetMode.AutoReset, Installer.ShowEventName);
 
     MeResult? _me;
+    SessionResult? _lastSession;
     MainForm? _main;
     OverlayForm? _overlay;
     TacticalHudForm? _hud;
     ScoutCardForm? _scoutCard;
+    PodiumOverlayForm? _podium;
     SettingsForm? _settings;
     bool _quitting;
 
@@ -66,6 +69,7 @@ sealed class TrayApp : ApplicationContext
         _startup.Checked = portable ? Installer.StartupEntryExists() : _cfg.StartWithWindows;
         _recapNotify.Checked = _cfg.RecapNotifications;
         _autoScout.Checked = _cfg.AutoScoutEnabled;
+        _podiumToggle.Checked = _cfg.PodiumOverlayEnabled;
 
         _openMainItem = new ToolStripMenuItem("Open HallaStats Desktop", null, (_, _) => ShowMain())
         {
@@ -92,6 +96,7 @@ sealed class TrayApp : ApplicationContext
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Settings…", null, (_, _) => ShowSettings());
         menu.Items.Add(_autoScout);
+        menu.Items.Add(_podiumToggle);
         menu.Items.Add(_pause);
         menu.Items.Add(_startup);
         menu.Items.Add(_recapNotify);
@@ -102,6 +107,7 @@ sealed class TrayApp : ApplicationContext
         menu.Opening += (_, _) => UpdateMenu();
 
         _autoScout.CheckedChanged += (_, _) => { _cfg.AutoScoutEnabled = _autoScout.Checked; _cfg.Save(); };
+        _podiumToggle.CheckedChanged += (_, _) => { _cfg.PodiumOverlayEnabled = _podiumToggle.Checked; _cfg.Save(); if (!_cfg.PodiumOverlayEnabled) _podium?.Hide(); };
         _pause.CheckedChanged += (_, _) => { _cfg.Paused = _pause.Checked; _cfg.Save(); _engine.Refresh(); UpdateMenu(); };
         _startup.CheckedChanged += (_, _) => SetStartup(_startup.Checked);
         _recapNotify.CheckedChanged += (_, _) => { _cfg.RecapNotifications = _recapNotify.Checked; _cfg.Notifications = _recapNotify.Checked; _cfg.Save(); };
@@ -125,9 +131,11 @@ sealed class TrayApp : ApplicationContext
         });
         RebindHotkeys();
 
-        // Wire EAC-safe live opponent scout events
+        // Wire EAC-safe live opponent scout & post-match podium events
         _scout.OpponentsScouted += (players, _, vp) => OnUi(() =>
         {
+            _podium?.ResetForNewMatch();
+            _podium?.Hide();
             EnsureScoutCardForm().ShowOpponents(players, vp, _cfg.ScoutAutoHideSeconds, _cfg.HudHotkey);
             if (_hud is { IsDisposed: false, Visible: true }) _hud.RefreshLiveMatchCards();
         });
@@ -136,12 +144,33 @@ sealed class TrayApp : ApplicationContext
             if (_scoutCard is { IsDisposed: false, Visible: true })
                 _scoutCard.ScheduleHideAfterLoading(_cfg.ScoutAutoHideSeconds);
         });
+        _scout.PodiumDetected += (vp, headline) => OnUi(() =>
+        {
+            if (!_cfg.PodiumOverlayEnabled) return;
+            EnsurePodiumOverlay().ShowForPodium(vp, headline, _scout.LastPlayers, _lastSession, _cfg.HudHotkey);
+            _recaps.SetFastMode(true);
+            _ = RefreshSessionForPodiumAsync();
+        });
+        _scout.PodiumEnded += () => OnUi(() =>
+        {
+            _recaps.SetFastMode(false);
+            _podium?.Hide();
+        });
 
         // Wire engine, recap watcher, and auto-updater
         _engine.Changed += () => OnUi(UpdateMenu);
+        _engine.ReplayDetected += replayPath => OnUi(() =>
+        {
+            if (!_cfg.PodiumOverlayEnabled) return;
+            if (WindowMonitor.TryGetForegroundBrawlhalla(out _, out var vp))
+            {
+                _podium?.ResetForNewMatch();
+                _scout.NotifyReplaySaved(vp);
+            }
+        });
         _engine.Uploaded += m => OnUi(() =>
         {
-            if (m.MatchId is long id && !m.Duplicate && _cfg.RecapNotifications)
+            if (m.MatchId is long id && !m.Duplicate && (_cfg.RecapNotifications || _cfg.PodiumOverlayEnabled))
             {
                 _recaps.Track(id);
             }
@@ -153,9 +182,12 @@ sealed class TrayApp : ApplicationContext
         });
         _recaps.RecapReady += recap => OnUi(() =>
         {
+            if (_podium is { IsVisible: true })
+                _podium.UpdateRecap(recap);
             if (_cfg.RecapNotifications)
                 _toasts.ShowMatchRecap(recap, (t, b) => _icon.ShowBalloonTip(5000, t, b, ToolTipIcon.Info));
             _ = RefreshMe();
+            _ = RefreshSessionForPodiumAsync();
         });
         _updater.UpdateReady += ver => OnUi(() =>
         {
@@ -249,6 +281,24 @@ sealed class TrayApp : ApplicationContext
     {
         if (_scoutCard == null || _scoutCard.IsDisposed) _scoutCard = new ScoutCardForm();
         return _scoutCard;
+    }
+
+    PodiumOverlayForm EnsurePodiumOverlay()
+    {
+        _podium ??= new PodiumOverlayForm();
+        return _podium;
+    }
+
+    async Task RefreshSessionForPodiumAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_cfg.Token)) return;
+        try
+        {
+            var sess = await _engine.Api.GetSessionAsync();
+            _lastSession = sess;
+            OnUi(() => { if (_podium is { IsVisible: true }) _podium.UpdateSession(sess); });
+        }
+        catch { }
     }
 
     void ShowMain(string? path = null)
@@ -426,6 +476,8 @@ sealed class TrayApp : ApplicationContext
                 _cfg.Save();
                 _recapNotify.Checked = _cfg.RecapNotifications;
                 _autoScout.Checked = _cfg.AutoScoutEnabled;
+                _podiumToggle.Checked = _cfg.PodiumOverlayEnabled;
+                if (!_cfg.PodiumOverlayEnabled) _podium?.Hide();
                 RebindHotkeys();
                 _engine.Rewatch();
                 _engine.Refresh();
@@ -462,6 +514,7 @@ sealed class TrayApp : ApplicationContext
         _meTimer.Stop();
         _meTimer.Dispose();
         _scout.Dispose();
+        _podium?.Dispose();
         _scoutCard?.ForceClose();
         _hud?.ForceClose();
         _overlay?.ForceClose();

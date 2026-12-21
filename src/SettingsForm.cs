@@ -11,6 +11,7 @@ sealed class SettingsForm : Form
     readonly TextBox _scoutKey;
     readonly TextBox _codexKey;
     readonly CheckBox _autoScout;
+    readonly CheckBox _podiumOverlay;
     readonly NumericUpDown _autoHideSec;
     readonly CheckBox _recapToasts;
     readonly CheckBox _autoUpdate;
@@ -66,6 +67,7 @@ sealed class SettingsForm : Form
         clearCodex.Click += (_, _) => _codexKey.Text = "";
 
         _autoScout = new CheckBox { Text = "Auto-scout Brawlhalla loading screens (EAC-safe local OCR)", AutoSize = true, Checked = cfg.AutoScoutEnabled, Margin = new Padding(3, 8, 3, 2) };
+        _podiumOverlay = new CheckBox { Text = "Post-match podium side-panels (live match breakdown & opponent recap)", AutoSize = true, Checked = cfg.PodiumOverlayEnabled, Margin = new Padding(3, 2, 3, 2) };
         _autoHideSec = new NumericUpDown { Minimum = 4, Maximum = 45, Value = Math.Clamp(cfg.ScoutAutoHideSeconds, 4, 45), Width = 62 };
         _recapToasts = new CheckBox { Text = "Post-match grade recap notifications", AutoSize = true, Checked = cfg.RecapNotifications, Margin = new Padding(3, 4, 3, 2) };
         _autoUpdate = new CheckBox { Text = "Check for updates automatically (SHA-256 verified)", AutoSize = true, Checked = cfg.AutoUpdate, Margin = new Padding(3, 2, 3, 2) };
@@ -85,6 +87,7 @@ sealed class SettingsForm : Form
             _cfg.ScoutHotkey = _scoutKey.Text.Trim();
             _cfg.CodexHotkey = _codexKey.Text.Trim();
             _cfg.AutoScoutEnabled = _autoScout.Checked;
+            _cfg.PodiumOverlayEnabled = _podiumOverlay.Checked;
             _cfg.ScoutAutoHideSeconds = (int)_autoHideSec.Value;
             _cfg.RecapNotifications = _recapToasts.Checked;
             _cfg.Notifications = _recapToasts.Checked;
@@ -107,6 +110,7 @@ sealed class SettingsForm : Form
         grid.Controls.Add(Row(new Label { Text = "Combo Codex:", AutoSize = true, Padding = new Padding(0, 5, 4, 0) }, _codexKey, clearCodex));
 
         grid.Controls.Add(_autoScout);
+        grid.Controls.Add(_podiumOverlay);
         grid.Controls.Add(Row(new Label { Text = "Auto-hide passive scout cards after match starts (seconds):", AutoSize = true, Padding = new Padding(18, 4, 6, 0) }, _autoHideSec));
         grid.Controls.Add(_recapToasts);
         grid.Controls.Add(_autoUpdate);

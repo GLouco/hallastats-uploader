@@ -8,13 +8,15 @@ namespace HallaStatsUploader;
 /// </summary>
 sealed class RecapWatcher : IDisposable
 {
-    static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(10);
+    static readonly TimeSpan SlowInterval = TimeSpan.FromSeconds(10);
+    static readonly TimeSpan FastInterval = TimeSpan.FromSeconds(3);
     static readonly TimeSpan MaxWait = TimeSpan.FromMinutes(5);
 
     readonly Api _api;
     readonly ConcurrentDictionary<long, DateTime> _watching = new();
     readonly SemaphoreSlim _gate = new(1, 1);
     readonly System.Threading.Timer _timer;
+    bool _fastMode;
     bool _disposed;
 
     public event Action<RecapResult>? RecapReady;
@@ -22,7 +24,16 @@ sealed class RecapWatcher : IDisposable
     public RecapWatcher(Api api)
     {
         _api = api;
-        _timer = new System.Threading.Timer(_ => _ = PollAsync(), null, PollInterval, PollInterval);
+        _timer = new System.Threading.Timer(_ => _ = PollAsync(), null, SlowInterval, SlowInterval);
+    }
+
+    /// <summary>Switches between 3s polling (while podium side-panels are visible) and 10s background polling.</summary>
+    public void SetFastMode(bool fast)
+    {
+        if (_disposed || _fastMode == fast) return;
+        _fastMode = fast;
+        var interval = fast ? FastInterval : SlowInterval;
+        try { _timer.Change(fast ? TimeSpan.FromMilliseconds(500) : interval, interval); } catch { }
     }
 
     public void Track(long matchId)
@@ -30,6 +41,7 @@ sealed class RecapWatcher : IDisposable
         if (matchId <= 0 || _disposed) return;
         _watching[matchId] = DateTime.UtcNow;
         Log.Write($"recap: watching match #{matchId}");
+        if (_fastMode) _ = PollAsync();
     }
 
     async Task PollAsync()

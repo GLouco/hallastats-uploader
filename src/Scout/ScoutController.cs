@@ -1,14 +1,18 @@
 namespace HallaStatsUploader.Scout;
 
 /// <summary>
-/// Orchestrates EAC-safe automatic loading-screen scouting (1.25s polling while Brawlhalla is foreground,
-/// 45s per-match cooldown reset after loading screen is gone for >10s) and manual Alt+S scouting.
+/// Orchestrates EAC-safe foreground Brawlhalla monitoring (450ms fast polling with near-0% CPU dark-strip pre-check):
+///   - Loading screen auto-scout with 4x 400ms fade-in retries and fast 4s gone cooldown reset for back-to-back queues.
+///   - Post-match podium detection for click-through left/right wing side-panels (auto-hides immediately when leaving podium).
+///   - Manual Alt+S screen scan and Alt+T manual lookup.
 /// </summary>
 sealed class ScoutController : IDisposable
 {
-    static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(1250);
-    static readonly TimeSpan MatchCooldown = TimeSpan.FromSeconds(45);
-    static readonly TimeSpan GoneResetWindow = TimeSpan.FromSeconds(10);
+    static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(450);
+    static readonly TimeSpan SameScreenCooldown = TimeSpan.FromSeconds(45);
+    static readonly TimeSpan GoneResetWindow = TimeSpan.FromSeconds(4);
+    static readonly TimeSpan LoadingEndedGrace = TimeSpan.FromSeconds(2.0);
+    static readonly TimeSpan PodiumEndedGrace = TimeSpan.FromSeconds(1.4);
 
     readonly Func<Config> _getConfig;
     readonly Api _api;
@@ -19,6 +23,9 @@ sealed class ScoutController : IDisposable
     DateTime _lastScoutUtc = DateTime.MinValue;
     DateTime _lastLoadingSeenUtc = DateTime.MinValue;
     bool _wasOnLoadingScreen;
+
+    DateTime _lastPodiumSeenUtc = DateTime.MinValue;
+    bool _onPodiumScreen;
     bool _disposed;
 
     public (string? Name, string? Region, int? Elo) SelfInfo => _getSelf();
@@ -26,52 +33,78 @@ sealed class ScoutController : IDisposable
     public List<ScoutPlayer> LastPlayers { get; private set; } = new();
     public bool LastIs2v2 { get; private set; }
     public DateTime? LastScoutAtUtc { get; private set; }
+    public bool IsOnPodiumScreen => _onPodiumScreen;
 
     /// <summary>(players, is2v2, viewportRect) when opponents are scouted.</summary>
     public event Action<List<ScoutPlayer>, bool, Rectangle>? OpponentsScouted;
-    /// <summary>Fired once the loading screen transitions away into gameplay so passive cards can start auto-hide countdown.</summary>
+    /// <summary>Fired once the loading screen transitions away into gameplay so passive cards start auto-hide countdown.</summary>
     public event Action? LoadingScreenEnded;
+    /// <summary>Fired when Brawlhalla enters the post-match podium screen (viewport, headline).</summary>
+    public event Action<Rectangle, string?>? PodiumDetected;
+    /// <summary>Fired when Brawlhalla leaves the podium screen or loses foreground so podium panels hide immediately.</summary>
+    public event Action? PodiumEnded;
 
     public ScoutController(Func<Config> getConfig, Api api, Func<(string? Name, string? Region, int? Elo)> getSelf)
     {
         _getConfig = getConfig;
         _api = api;
         _getSelf = getSelf;
-        _timer = new System.Threading.Timer(_ => _ = TickAsync(), null, TimeSpan.FromSeconds(3), PollInterval);
+        _timer = new System.Threading.Timer(_ => _ = TickAsync(), null, TimeSpan.FromSeconds(2), PollInterval);
     }
 
     async Task TickAsync()
     {
         if (_disposed) return;
         var cfg = _getConfig();
-        if (!cfg.AutoScoutEnabled || string.IsNullOrWhiteSpace(cfg.Token) || !NameOcr.IsAvailable) return;
+        if ((!cfg.AutoScoutEnabled && !cfg.PodiumOverlayEnabled) || string.IsNullOrWhiteSpace(cfg.Token) || !NameOcr.IsAvailable) return;
         if (!await _gate.WaitAsync(0)) return;
         try
         {
             if (!WindowMonitor.TryGetForegroundBrawlhalla(out _, out var vp))
             {
-                CheckLoadingEnded();
+                CheckLoadingState(isLoadingNow: false);
+                CheckPodiumState(isPodiumNow: false, vp, null);
                 return;
             }
 
-            var now = DateTime.UtcNow;
-            var self = _getSelf();
-
-            // Check cooldown: if we already scouted this match recently, still check whether the loading screen ended
-            var det = await VsDetector.AnalyzeLiveViewportAsync(vp, self.Name);
-            if (!det.IsLoadingScreen)
+            // Single ultra-fast (~0.2ms) top-banner capture + dark-navy pixel pre-check shared by both Loading & Podium detection!
+            using var headerBmp = ScreenCapture.CaptureRegion(WindowMonitor.NormToPixels(vp, VsDetector.HeaderRoi.X, VsDetector.HeaderRoi.Y, VsDetector.HeaderRoi.W, VsDetector.HeaderRoi.H));
+            var topDark = VsDetector.HasDarkNavyStrip(headerBmp, 0.24);
+            var botDark = false;
+            if (!topDark && cfg.AutoScoutEnabled)
             {
-                CheckLoadingEnded();
+                using var botBmp = ScreenCapture.CaptureRegion(WindowMonitor.NormToPixels(vp, VsDetector.BottomStripRoi.X, VsDetector.BottomStripRoi.Y, VsDetector.BottomStripRoi.W, VsDetector.BottomStripRoi.H));
+                botDark = VsDetector.HasDarkNavyStrip(botBmp, 0.42);
+            }
+
+            if (!topDark && !botDark)
+            {
+                CheckLoadingState(isLoadingNow: false);
+                CheckPodiumState(isPodiumNow: false, vp, null);
                 return;
             }
 
-            _lastLoadingSeenUtc = now;
-            _wasOnLoadingScreen = true;
+            // Single OCR pass on the top banner serves BOTH Loading ("LOADING") and Podium ("... WINS!") detection
+            var headerText = await NameOcr.ReadRawTextAsync(headerBmp, scale: 2.5f);
 
-            if (now - _lastScoutUtc < MatchCooldown) return;
-            if (det.Opponents.Count == 0) return;
+            if (cfg.AutoScoutEnabled && VsDetector.IsLoadingHeader(headerText, out var is2v2))
+            {
+                CheckPodiumState(isPodiumNow: false, vp, null);
+                await HandleLoadingScreenAsync(vp, is2v2, headerText);
+                return;
+            }
 
-            await ExecuteScoutAsync(det.Opponents, det.Is2v2, vp, self);
+            CheckLoadingState(isLoadingNow: false);
+
+            if (cfg.PodiumOverlayEnabled && topDark)
+            {
+                var pod = await PodiumDetector.AnalyzeLiveViewportAsync(vp, preReadHeaderText: headerText, headerAlreadyCheckedDark: true);
+                CheckPodiumState(pod.IsPodiumScreen, vp, pod.WinnerHeadline);
+            }
+            else
+            {
+                CheckPodiumState(isPodiumNow: false, vp, null);
+            }
         }
         catch (Exception ex)
         {
@@ -83,20 +116,91 @@ sealed class ScoutController : IDisposable
         }
     }
 
-    void CheckLoadingEnded()
+    async Task HandleLoadingScreenAsync(Rectangle vp, bool is2v2, string headerText)
     {
-        if (!_wasOnLoadingScreen) return;
         var now = DateTime.UtcNow;
-        if (now - _lastLoadingSeenUtc >= TimeSpan.FromSeconds(2.5))
+        _lastLoadingSeenUtc = now;
+        _wasOnLoadingScreen = true;
+
+        if (_lastScoutUtc != DateTime.MinValue && now - _lastScoutUtc < SameScreenCooldown)
+            return;
+
+        var self = _getSelf();
+        VsDetector.DetectionResult? det = null;
+
+        // If "LOADING" is detected during fade-in and frame 1 returns 0 opponents, retry every 400ms up to 4 attempts
+        for (var attempt = 1; attempt <= 4; attempt++)
+        {
+            if (_disposed) return;
+            det = await VsDetector.ScanCardsLiveAsync(vp, is2v2, headerText, self.Name);
+            _lastLoadingSeenUtc = DateTime.UtcNow;
+            if (det.Opponents.Count > 0) break;
+            if (attempt < 4)
+            {
+                await Task.Delay(400);
+                // Make sure Brawlhalla is still foreground and still on the loading screen before retrying
+                if (!WindowMonitor.TryGetForegroundBrawlhalla(out _, out vp)) return;
+                using var checkBmp = ScreenCapture.CaptureRegion(WindowMonitor.NormToPixels(vp, VsDetector.HeaderRoi.X, VsDetector.HeaderRoi.Y, VsDetector.HeaderRoi.W, VsDetector.HeaderRoi.H));
+                if (!VsDetector.HasDarkNavyStrip(checkBmp, 0.22)) return;
+            }
+        }
+
+        if (det == null || det.Opponents.Count == 0) return;
+        await ExecuteScoutAsync(det.Opponents, det.Is2v2, vp, self);
+    }
+
+    void CheckLoadingState(bool isLoadingNow)
+    {
+        if (isLoadingNow) return;
+        var now = DateTime.UtcNow;
+
+        if (_wasOnLoadingScreen && now - _lastLoadingSeenUtc >= LoadingEndedGrace)
         {
             _wasOnLoadingScreen = false;
             LoadingScreenEnded?.Invoke();
         }
-        // Reset per-match cooldown once loading screen has been gone for >10s
-        if (now - _lastLoadingSeenUtc >= GoneResetWindow && _lastScoutUtc != DateTime.MinValue && now - _lastScoutUtc >= GoneResetWindow)
+
+        // Reset per-match cooldown as soon as the loading screen has been gone for 4 seconds (independent of _wasOnLoadingScreen!)
+        if (_lastScoutUtc != DateTime.MinValue && _lastLoadingSeenUtc != DateTime.MinValue && now - _lastLoadingSeenUtc >= GoneResetWindow)
         {
             _lastScoutUtc = DateTime.MinValue;
         }
+    }
+
+    void CheckPodiumState(bool isPodiumNow, Rectangle vp, string? headline)
+    {
+        var now = DateTime.UtcNow;
+        if (isPodiumNow)
+        {
+            _lastPodiumSeenUtc = now;
+            if (!_onPodiumScreen)
+            {
+                _onPodiumScreen = true;
+                Log.Write($"podium: detected ({headline ?? "action bar"})");
+                PodiumDetected?.Invoke(vp, headline);
+            }
+            return;
+        }
+
+        if (_onPodiumScreen && now - _lastPodiumSeenUtc >= PodiumEndedGrace)
+        {
+            _onPodiumScreen = false;
+            Log.Write("podium: ended");
+            PodiumEnded?.Invoke();
+        }
+    }
+
+    /// <summary>Called when Engine detects a brand-new .replay written while Brawlhalla is foreground.</summary>
+    public void NotifyReplaySaved(Rectangle viewport16x9)
+    {
+        if (_disposed || !_getConfig().PodiumOverlayEnabled) return;
+        _lastPodiumSeenUtc = DateTime.UtcNow;
+        if (!_onPodiumScreen)
+        {
+            _onPodiumScreen = true;
+            Log.Write("podium: triggered by newly saved .replay");
+        }
+        PodiumDetected?.Invoke(viewport16x9, null);
     }
 
     /// <summary>Manual Alt+S or HUD button trigger: scans Brawlhalla viewport immediately regardless of cooldown.</summary>
@@ -112,7 +216,7 @@ sealed class ScoutController : IDisposable
         try
         {
             var self = _getSelf();
-            var det = await VsDetector.AnalyzeLiveViewportAsync(vp, self.Name);
+            var det = await VsDetector.AnalyzeLiveViewportAsync(vp, self.Name, skipDarkPrecheck: true);
             if (!det.IsLoadingScreen)
                 return (false, "No Brawlhalla loading screen detected right now. Use Manual Scout search for any player.");
             if (det.Opponents.Count == 0)
@@ -159,6 +263,7 @@ sealed class ScoutController : IDisposable
             LastPlayers = res.Players;
             LastIs2v2 = res.Players.Count > 1;
             LastScoutAtUtc = DateTime.UtcNow;
+            await PortraitCache.PrefetchForPlayersAsync(res.Players);
         }
         return res.Players;
     }

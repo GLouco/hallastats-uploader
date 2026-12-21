@@ -9,6 +9,15 @@ static class Program
     [STAThread]
     static int Main(string[] args)
     {
+        // --test-podium <imagePath> [outJsonPath]: offline post-match podium OCR + wing margin verification
+        var tp = Array.IndexOf(args, "--test-podium");
+        if (tp >= 0 && args.Length > tp + 1)
+        {
+            var imgPath = args[tp + 1];
+            var outPath = args.Length > tp + 2 ? args[tp + 2] : Path.Combine(Config.Home, "test-podium.json");
+            return TestPodium(imgPath, outPath);
+        }
+
         // --test-scout <imagePath> [selfName] [outJsonPath]: offline OCR + live /api/uploader/scout verification
         var ts = Array.IndexOf(args, "--test-scout");
         if (ts >= 0 && args.Length > ts + 1)
@@ -117,5 +126,35 @@ static class Program
         var json = JsonSerializer.Serialize(report, Config.Json);
         File.WriteAllText(outPath, json);
         return det.IsLoadingScreen && det.OpponentNames.Count > 0 ? 0 : 2;
+    }
+
+    static int TestPodium(string imagePath, string outPath)
+    {
+        using var bmp = new Bitmap(imagePath);
+        var vp = WindowMonitor.Compute16x9Viewport(new Rectangle(0, 0, bmp.Width, bmp.Height));
+        var pod = PodiumDetector.AnalyzeImageAsync(bmp).GetAwaiter().GetResult();
+
+        var leftPctStart = Math.Round((pod.LeftWingBounds.Left - vp.Left) / (double)vp.Width * 100.0, 2);
+        var leftPctEnd = Math.Round((pod.LeftWingBounds.Right - vp.Left) / (double)vp.Width * 100.0, 2);
+        var rightPctStart = Math.Round((pod.RightWingBounds.Left - vp.Left) / (double)vp.Width * 100.0, 2);
+        var rightPctEnd = Math.Round((pod.RightWingBounds.Right - vp.Left) / (double)vp.Width * 100.0, 2);
+        var marginsSafe = leftPctStart >= 1.5 && leftPctEnd <= 26.0 && rightPctStart >= 74.0 && rightPctEnd <= 98.5;
+
+        var report = new
+        {
+            imagePath,
+            dimensions = $"{bmp.Width}x{bmp.Height}",
+            ocrAvailable = NameOcr.IsAvailable,
+            pod.IsPodiumScreen,
+            pod.BannerText,
+            pod.ActionBarText,
+            pod.WinnerHeadline,
+            leftWing = new { pod.LeftWingBounds.X, pod.LeftWingBounds.Y, pod.LeftWingBounds.Width, pod.LeftWingBounds.Height, pctX = $"{leftPctStart}%-{leftPctEnd}%" },
+            rightWing = new { pod.RightWingBounds.X, pod.RightWingBounds.Y, pod.RightWingBounds.Width, pod.RightWingBounds.Height, pctX = $"{rightPctStart}%-{rightPctEnd}%" },
+            centerClearZone = $"{leftPctEnd}%-{rightPctStart}%",
+            marginsSafe,
+        };
+        File.WriteAllText(outPath, JsonSerializer.Serialize(report, Config.Json));
+        return pod.IsPodiumScreen && marginsSafe ? 0 : 2;
     }
 }

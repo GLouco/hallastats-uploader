@@ -65,6 +65,16 @@ public sealed class MeSession
     [JsonPropertyName("delta")] public int? Delta { get; set; }
     [JsonPropertyName("endElo")] public int? EndElo { get; set; }
 }
+public sealed class RecapStats
+{
+    [JsonPropertyName("damageDealt")] public int? DamageDealt { get; set; }
+    [JsonPropertyName("damageTaken")] public int? DamageTaken { get; set; }
+    [JsonPropertyName("accuracy")] public double? Accuracy { get; set; }
+    [JsonPropertyName("neutralWinPct")] public double? NeutralWinPct { get; set; }
+    [JsonPropertyName("dmgPerOpening")] public double? DmgPerOpening { get; set; }
+    [JsonPropertyName("kos")] public int? Kos { get; set; }
+    [JsonPropertyName("falls")] public int? Falls { get; set; }
+}
 public sealed class RecapResult
 {
     [JsonPropertyName("status")] public string Status { get; set; } = "queued";
@@ -73,11 +83,16 @@ public sealed class RecapResult
     [JsonPropertyName("map")] public string? Map { get; set; }
     [JsonPropertyName("mode")] public string? Mode { get; set; }
     [JsonPropertyName("legend")] public string? Legend { get; set; }
+    [JsonPropertyName("legendIconUrl")] public string? LegendIconUrl { get; set; }
     [JsonPropertyName("won")] public bool? Won { get; set; }
     [JsonPropertyName("score")] public int? Score { get; set; }
     [JsonPropertyName("grade")] public string? Grade { get; set; }
     [JsonPropertyName("badges")] public List<string> Badges { get; set; } = new();
     [JsonPropertyName("opponentName")] public string? OpponentName { get; set; }
+    [JsonPropertyName("opponentLegend")] public string? OpponentLegend { get; set; }
+    [JsonPropertyName("opponentLegendIconUrl")] public string? OpponentLegendIconUrl { get; set; }
+    [JsonPropertyName("stats")] public RecapStats? Stats { get; set; }
+    [JsonPropertyName("topHabits")] public List<string> TopHabits { get; set; } = new();
 }
 public sealed class LatestReleaseResult
 {
@@ -126,6 +141,7 @@ public sealed class ScoutPlayer
     [JsonPropertyName("best2v2Peak")] public int? Best2v2Peak { get; set; }
     [JsonPropertyName("topLegends")] public List<ScoutLegend> TopLegends { get; set; } = new();
     [JsonPropertyName("currentLegend")] public string? CurrentLegend { get; set; }
+    [JsonPropertyName("currentLegendIconUrl")] public string? CurrentLegendIconUrl { get; set; }
     [JsonPropertyName("onMain")] public bool? OnMain { get; set; }
     [JsonPropertyName("predictedElo")] public ScoutPredictedElo? PredictedElo { get; set; }
     [JsonPropertyName("tags")] public List<string> Tags { get; set; } = new();

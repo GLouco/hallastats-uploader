@@ -43,11 +43,16 @@ static class PortraitCache
         return Inflight.GetOrAdd(iconUrl, FetchCoreAsync);
     }
 
-    public static async Task PrefetchForPlayersAsync(IEnumerable<ScoutPlayer> players, Action? onAnyDownloaded = null)
+    public static Task PrefetchForPlayersAsync(IEnumerable<ScoutPlayer> players, Action? onAnyDownloaded = null)
     {
-        var urls = players
-            .SelectMany(p => p.TopLegends.Take(3))
-            .Select(l => l.IconUrl)
+        var urls = players.SelectMany(p =>
+            p.TopLegends.Take(3).Select(l => l.IconUrl).Prepend(p.CurrentLegendIconUrl));
+        return PrefetchUrlsAsync(urls, onAnyDownloaded);
+    }
+
+    public static async Task PrefetchUrlsAsync(IEnumerable<string?> iconUrls, Action? onAnyDownloaded = null)
+    {
+        var urls = iconUrls
             .Where(u => !string.IsNullOrWhiteSpace(u) && TryGetCached(u) == null)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();

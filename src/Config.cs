@@ -35,6 +35,7 @@ public sealed class Config
     public string ScoutHotkey { get; set; } = "Alt+S";
     public string CodexHotkey { get; set; } = "Alt+C";
     public bool AutoScoutEnabled { get; set; } = true;
+    public bool PodiumOverlayEnabled { get; set; } = true;
     public int ScoutAutoHideSeconds { get; set; } = 14;
     /// <summary>Legacy v1.0-rc field kept for backward-compatible JSON deserialization.</summary>
     public string OverlayHotkey { get; set; } = "";

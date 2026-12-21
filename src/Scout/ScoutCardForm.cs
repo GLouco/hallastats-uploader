@@ -1,11 +1,11 @@
+using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 
 namespace HallaStatsUploader.Scout;
 
 /// <summary>
-/// Passive, 100% click-through, non-focus-stealing Valorant-Tracker-style esports cards shown over Brawlhalla's loading screen.
-/// Uses WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT so it NEVER steals focus or intercepts clicks,
-/// scales cleanly with PerMonitorV2 DPI (1080p/1440p/4K), and tightly auto-fits height to card content.
+/// Passive, 100% click-through, non-focus-stealing rounded Valorant-Tracker-style esports cards shown over Brawlhalla's loading screen.
+/// Uses Windows 11 native rounded corners (DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND) + WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT.
 /// </summary>
 sealed class ScoutCardForm : Form
 {
@@ -13,8 +13,6 @@ sealed class ScoutCardForm : Form
     const int WS_EX_NOACTIVATE = 0x08000000;
     const int WS_EX_TRANSPARENT = 0x00000020;
     const int SW_SHOWNOACTIVATE = 4;
-
-    static readonly Color BgGlass = Color.FromArgb(9, 15, 30);
 
     readonly System.Windows.Forms.Timer _hideTimer = new();
     readonly Panel _cardsHost;
@@ -27,18 +25,19 @@ sealed class ScoutCardForm : Form
         FormBorderStyle = FormBorderStyle.None;
         TopMost = true;
         ShowInTaskbar = false;
-        BackColor = BgGlass;
-        ForeColor = Color.FromArgb(242, 247, 255);
+        DoubleBuffered = true;
+        BackColor = OverlayTheme.BgWindow;
+        ForeColor = OverlayTheme.TextPrimary;
         Opacity = 0.95;
         Font = new Font("Segoe UI", 9f);
-        Padding = new Padding(8, 8, 8, 4);
+        Padding = new Padding(10, 10, 10, 6);
 
-        _cardsHost = new Panel { Dock = DockStyle.Fill, BackColor = BgGlass };
+        _cardsHost = new Panel { Dock = DockStyle.Fill, BackColor = OverlayTheme.BgWindow };
         _footer = new Label
         {
             Dock = DockStyle.Bottom,
-            Height = 20,
-            ForeColor = Color.FromArgb(124, 146, 184),
+            Height = 22,
+            ForeColor = Color.FromArgb(132, 154, 192),
             Font = new Font("Segoe UI", 7.8f, FontStyle.Bold),
             TextAlign = ContentAlignment.MiddleCenter,
             Text = "HALLASTATS LIVE SCOUT · Alt+T Tactical HUD · Click-through",
@@ -49,8 +48,11 @@ sealed class ScoutCardForm : Form
 
         Paint += (_, e) =>
         {
-            using var pen = new Pen(Color.FromArgb(52, 92, 156), 1);
-            e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            var s = DeviceDpi > 0 ? DeviceDpi / 96f : 1f;
+            using var path = OverlayTheme.RoundedRect(new RectangleF(0.75f, 0.75f, Width - 1.5f, Height - 1.5f), 10f * s);
+            using var pen = new Pen(OverlayTheme.BorderBright, 1.2f);
+            e.Graphics.DrawPath(pen, path);
         };
 
         _hideTimer.Tick += (_, _) =>
@@ -65,6 +67,12 @@ sealed class ScoutCardForm : Form
             e.Cancel = true;
             Hide();
         };
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        OverlayTheme.ApplyRoundedWindow(Handle, OverlayTheme.BorderBright);
     }
 
     protected override bool ShowWithoutActivation => true;
@@ -94,10 +102,10 @@ sealed class ScoutCardForm : Form
         var count = Math.Min(2, players.Count);
         var target = viewport16x9.Width >= 640 ? viewport16x9 : Screen.PrimaryScreen!.WorkingArea;
         var gap = Px(10);
-        var pad = Px(16);
-        var idealCardW = count == 1 ? Px(580) : Px(500);
+        var pad = Px(20);
+        var idealCardW = count == 1 ? Px(620) : Px(530);
         var maxCardW = (target.Width - pad - gap * (count - 1) - Px(32)) / count;
-        var cardW = Math.Clamp(idealCardW, Px(380), Math.Max(Px(380), maxCardW));
+        var cardW = Math.Clamp(idealCardW, Px(400), Math.Max(Px(400), maxCardW));
 
         var maxH = 0;
         for (var i = 0; i < count; i++)
