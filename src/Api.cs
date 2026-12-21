@@ -90,11 +90,22 @@ public sealed class ScoutLegend
 {
     [JsonPropertyName("id")] public int Id { get; set; }
     [JsonPropertyName("name")] public string Name { get; set; } = "";
+    [JsonPropertyName("iconUrl")] public string? IconUrl { get; set; }
+    [JsonPropertyName("level")] public int? Level { get; set; }
+    [JsonPropertyName("elo")] public int? Elo { get; set; }
+    [JsonPropertyName("peakElo")] public int? PeakElo { get; set; }
+    [JsonPropertyName("games")] public int? Games { get; set; }
+    [JsonPropertyName("winrate")] public double? Winrate { get; set; }
 }
 public sealed class ScoutH2H
 {
     [JsonPropertyName("wins")] public int Wins { get; set; }
     [JsonPropertyName("losses")] public int Losses { get; set; }
+}
+public sealed class ScoutPredictedElo
+{
+    [JsonPropertyName("winGain")] public int WinGain { get; set; }
+    [JsonPropertyName("lossDrop")] public int LossDrop { get; set; }
 }
 public sealed class ScoutPlayer
 {
@@ -110,7 +121,14 @@ public sealed class ScoutPlayer
     [JsonPropertyName("wins")] public int? Wins { get; set; }
     [JsonPropertyName("losses")] public int? Losses { get; set; }
     [JsonPropertyName("winrate")] public double? Winrate { get; set; }
+    [JsonPropertyName("gamesPlayed")] public int? GamesPlayed { get; set; }
+    [JsonPropertyName("best2v2Elo")] public int? Best2v2Elo { get; set; }
+    [JsonPropertyName("best2v2Peak")] public int? Best2v2Peak { get; set; }
     [JsonPropertyName("topLegends")] public List<ScoutLegend> TopLegends { get; set; } = new();
+    [JsonPropertyName("currentLegend")] public string? CurrentLegend { get; set; }
+    [JsonPropertyName("onMain")] public bool? OnMain { get; set; }
+    [JsonPropertyName("predictedElo")] public ScoutPredictedElo? PredictedElo { get; set; }
+    [JsonPropertyName("tags")] public List<string> Tags { get; set; } = new();
     [JsonPropertyName("avgGrade")] public string? AvgGrade { get; set; }
     [JsonPropertyName("avgScore")] public int? AvgScore { get; set; }
     [JsonPropertyName("analyzedMatches")] public int AnalyzedMatches { get; set; }
@@ -235,12 +253,34 @@ public sealed class Api(Func<Config> config)
         return await Read<LatestReleaseResult>(res);
     }
 
-    public async Task<ScoutResult> ScoutAsync(IEnumerable<string> names, string? region = null, int? selfElo = null, CancellationToken ct = default)
+    public async Task<ScoutResult> ScoutAsync(
+        IEnumerable<string> names,
+        IEnumerable<string?>? legends = null,
+        string? region = null,
+        int? selfElo = null,
+        CancellationToken ct = default)
     {
-        var clean = names.Select(n => n.Trim()).Where(n => n.Length >= 2).Distinct(StringComparer.OrdinalIgnoreCase).Take(4).ToList();
-        if (clean.Count == 0) return new ScoutResult();
+        var nameArr = names.ToList();
+        var legArr = legends?.ToList() ?? new List<string?>();
+        var pairs = new List<(string Name, string? Legend)>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        for (var i = 0; i < nameArr.Count && pairs.Count < 4; i++)
+        {
+            var n = (nameArr[i] ?? "").Trim();
+            if (n.Length < 2 || !seen.Add(n)) continue;
+            var leg = i < legArr.Count ? (legArr[i] ?? "").Trim() : "";
+            pairs.Add((n, leg));
+        }
+        if (pairs.Count == 0) return new ScoutResult();
+
         var qs = new List<string>();
-        foreach (var n in clean) qs.Add($"name={Uri.EscapeDataString(n)}");
+        var hasAnyLegend = pairs.Any(p => !string.IsNullOrEmpty(p.Legend));
+        foreach (var (n, leg) in pairs)
+        {
+            qs.Add($"name={Uri.EscapeDataString(n)}");
+            if (hasAnyLegend) qs.Add($"legend={Uri.EscapeDataString(leg ?? "")}");
+        }
         if (!string.IsNullOrWhiteSpace(region)) qs.Add($"region={Uri.EscapeDataString(region.Trim())}");
         if (selfElo is int elo and > 0) qs.Add($"selfElo={elo}");
         using var res = await Http.SendAsync(Req(HttpMethod.Get, $"/api/uploader/scout?{string.Join("&", qs)}"), ct);

@@ -66,33 +66,38 @@ static class NameOcr
     }
 
     /// <summary>
-    /// Extracts the player IGN from a single Brawlhalla loading-card header crop.
+    /// Extracts both the Player IGN and top Legend Name from a single Brawlhalla loading-card header crop.
     /// Brawlhalla's fixed order:
-    ///   1) Legend Name (top line, largest bold uppercase)
+    ///   1) Legend Name (top line, largest bold uppercase — e.g. BÖDVAR, CASPIAN, TEROS, THE ARBITER)
     ///   2) Optional Title (e.g. "S32 Combat Master", "Touching Grass", "I Was There", "Magical")
     ///   3) Player Name (IGN)
     ///   4) Optional &lt;Clan&gt; line (wrapped in &lt;...&gt;, sometimes followed by account level badge)
     /// </summary>
-    public static async Task<(string? PlayerName, List<string> RawLines)> ExtractPlayerNameAsync(Bitmap cardHeaderRoi)
+    public static async Task<(string? PlayerName, string? LegendName, List<string> RawLines)> ExtractCardAsync(Bitmap cardHeaderRoi)
     {
         // Adaptive upscale targeting ~230px tall card header (sweet spot for Windows.Media.Ocr without over-magnifying JPEG blur)
         var targetScale = Math.Clamp(230f / Math.Max(40, cardHeaderRoi.Height), 2.0f, 3.2f);
         var lines = await ReadLinesAsync(cardHeaderRoi, scale: targetScale, invertRgb: true, softLuma: false);
         var rawStrings = lines.Select(l => l.Text).ToList();
-        var parsed = ParseCardLines(lines);
+        var (parsed, legend) = ParseCardLines(lines);
 
         // Fallback pass: soft inverted luminance if RGB inversion missed a line
         if (string.IsNullOrWhiteSpace(parsed) || lines.Count < 2)
         {
             var altLines = await ReadLinesAsync(cardHeaderRoi, scale: targetScale, invertRgb: true, softLuma: true);
-            var altParsed = ParseCardLines(altLines);
+            var (altParsed, altLegend) = ParseCardLines(altLines);
             if (!string.IsNullOrWhiteSpace(altParsed) && (string.IsNullOrWhiteSpace(parsed) || altParsed.Length > parsed.Length))
             {
                 parsed = altParsed;
+                legend = !string.IsNullOrWhiteSpace(altLegend) ? altLegend : legend;
                 rawStrings = altLines.Select(l => l.Text).ToList();
             }
+            else if (string.IsNullOrWhiteSpace(legend) && !string.IsNullOrWhiteSpace(altLegend))
+            {
+                legend = altLegend;
+            }
         }
-        return (parsed, rawStrings);
+        return (parsed, legend, rawStrings);
     }
 
     /// <summary>
@@ -123,9 +128,9 @@ static class NameOcr
         return outList;
     }
 
-    public static string? ParseCardLines(IReadOnlyList<OcrTextLine> lines)
+    public static (string? PlayerName, string? LegendName) ParseCardLines(IReadOnlyList<OcrTextLine> lines)
     {
-        if (lines.Count == 0) return null;
+        if (lines.Count == 0) return (null, null);
 
         // Clean stray decorative tokens and drop pure-number lines (e.g., level badge "290", "65")
         var cleaned = new List<OcrTextLine>();
@@ -136,21 +141,35 @@ static class NameOcr
             if (Regex.IsMatch(txt, @"^\d{1,4}$")) continue;
             cleaned.Add(l with { Text = txt });
         }
-        if (cleaned.Count == 0) return null;
+        if (cleaned.Count == 0) return (null, null);
 
-        // 1. Drop the top Legend Name line (always first & largest font in Brawlhalla card header)
-        var startIdx = cleaned.Count >= 2 ? 1 : 0;
+        // 1. Capture & drop the top Legend Name line (always first & largest bold uppercase in Brawlhalla card header)
+        string? legend = null;
+        var startIdx = 0;
+        if (cleaned.Count >= 2)
+        {
+            var top = cleaned[0].Text;
+            if (!LooksLikeClanLine(top))
+            {
+                // Legend names in Brawlhalla are rendered ALL-CAPS; require mostly uppercase/letters so a missed Legend line isn't confused with a Title
+                var letters = top.Count(char.IsLetter);
+                var uppers = top.Count(char.IsUpper);
+                if (letters >= 3 && (double)uppers / letters >= 0.65)
+                    legend = Regex.Replace(top, @"[^A-Za-zÀ-ÿ0-9 '\-]", "").Trim();
+            }
+            startIdx = 1;
+        }
         var remaining = cleaned.Skip(startIdx).ToList();
 
         // 2. Drop any <Clan> lines (wrapped in <...> or starting with < / ending with > plus optional level number)
         var nonClan = remaining.Where(l => !LooksLikeClanLine(l.Text)).ToList();
-        if (nonClan.Count == 0) return null;
+        if (nonClan.Count == 0) return (null, legend);
 
         // 3. Because optional Title ALWAYS appears ABOVE the Player IGN, the LAST remaining line is the Player IGN!
         var ign = nonClan[^1].Text;
         ign = StripTrailingLevelBadge(ign);
         ign = NormalizeSpaces(ign);
-        return ign.Length >= 2 ? ign : null;
+        return (ign.Length >= 2 ? ign : null, string.IsNullOrWhiteSpace(legend) ? null : legend);
     }
 
     static bool LooksLikeClanLine(string text)

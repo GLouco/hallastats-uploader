@@ -86,12 +86,13 @@ static class Program
         List<ScoutPlayer>? live = null;
         string? apiError = null;
         var cfg = Config.Load();
-        if (det.OpponentNames.Count > 0 && !string.IsNullOrWhiteSpace(cfg.Token))
+        if (det.Opponents.Count > 0 && !string.IsNullOrWhiteSpace(cfg.Token))
         {
             try
             {
                 var api = new Api(() => cfg);
-                live = ScoutController.ScoutWithOcrFallbackAsync(api, det.OpponentNames, region: "EU", selfElo: 2100).GetAwaiter().GetResult();
+                live = ScoutController.ScoutWithOcrFallbackAsync(api, det.Opponents, region: "EU", selfElo: 2410).GetAwaiter().GetResult();
+                PortraitCache.PrefetchForPlayersAsync(live).GetAwaiter().GetResult();
             }
             catch (Exception ex)
             {
@@ -108,8 +109,9 @@ static class Program
             det.Is2v2,
             det.HeaderText,
             det.Cards,
-            det.OpponentNames,
+            det.Opponents,
             liveScout = live,
+            portraitCacheCount = Directory.Exists(PortraitCache.CacheDir) ? Directory.GetFiles(PortraitCache.CacheDir, "*.png").Length : 0,
             apiError,
         };
         var json = JsonSerializer.Serialize(report, Config.Json);

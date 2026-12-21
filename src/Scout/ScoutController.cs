@@ -21,6 +21,8 @@ sealed class ScoutController : IDisposable
     bool _wasOnLoadingScreen;
     bool _disposed;
 
+    public (string? Name, string? Region, int? Elo) SelfInfo => _getSelf();
+
     public List<ScoutPlayer> LastPlayers { get; private set; } = new();
     public bool LastIs2v2 { get; private set; }
     public DateTime? LastScoutAtUtc { get; private set; }
@@ -67,9 +69,9 @@ sealed class ScoutController : IDisposable
             _wasOnLoadingScreen = true;
 
             if (now - _lastScoutUtc < MatchCooldown) return;
-            if (det.OpponentNames.Count == 0) return;
+            if (det.Opponents.Count == 0) return;
 
-            await ExecuteScoutAsync(det.OpponentNames, det.Is2v2, vp, self);
+            await ExecuteScoutAsync(det.Opponents, det.Is2v2, vp, self);
         }
         catch (Exception ex)
         {
@@ -113,10 +115,10 @@ sealed class ScoutController : IDisposable
             var det = await VsDetector.AnalyzeLiveViewportAsync(vp, self.Name);
             if (!det.IsLoadingScreen)
                 return (false, "No Brawlhalla loading screen detected right now. Use Manual Scout search for any player.");
-            if (det.OpponentNames.Count == 0)
+            if (det.Opponents.Count == 0)
                 return (false, "Loading screen detected, but no opponent names could be read.");
 
-            await ExecuteScoutAsync(det.OpponentNames, det.Is2v2, vp, self);
+            await ExecuteScoutAsync(det.Opponents, det.Is2v2, vp, self);
             return (true, $"Scouted {string.Join(", ", det.OpponentNames)}");
         }
         catch (Exception ex)
@@ -130,12 +132,28 @@ sealed class ScoutController : IDisposable
         }
     }
 
-    /// <summary>Direct manual name lookup from Alt+T Tactical HUD search box.</summary>
+    /// <summary>Direct manual name lookup from Alt+T Tactical HUD search box (optional "Name:Legend" syntax supported).</summary>
     public async Task<List<ScoutPlayer>> ManualLookupAsync(string query)
     {
         var self = _getSelf();
-        var names = query.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var res = await _api.ScoutAsync(names, self.Region, self.Elo);
+        var items = query.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var names = new List<string>();
+        var legends = new List<string?>();
+        foreach (var raw in items)
+        {
+            var idx = raw.IndexOf(':');
+            if (idx > 1 && idx < raw.Length - 2)
+            {
+                names.Add(raw[..idx].Trim());
+                legends.Add(raw[(idx + 1)..].Trim());
+            }
+            else
+            {
+                names.Add(raw);
+                legends.Add(null);
+            }
+        }
+        var res = await _api.ScoutAsync(names, legends, self.Region, self.Elo);
         if (res.Players.Count > 0)
         {
             LastPlayers = res.Players;
@@ -145,30 +163,39 @@ sealed class ScoutController : IDisposable
         return res.Players;
     }
 
-    async Task ExecuteScoutAsync(List<string> opponentNames, bool is2v2, Rectangle viewport, (string? Name, string? Region, int? Elo) self)
+    async Task ExecuteScoutAsync(List<VsDetector.OpponentScan> opponents, bool is2v2, Rectangle viewport, (string? Name, string? Region, int? Elo) self)
     {
         _lastScoutUtc = DateTime.UtcNow;
-        Log.Write($"scout: detected {(is2v2 ? "2v2" : "1v1")} opponents [{string.Join(", ", opponentNames)}]");
-        var players = await ScoutWithOcrFallbackAsync(_api, opponentNames, self.Region, self.Elo);
+        var summary = string.Join(", ", opponents.Select(o => string.IsNullOrWhiteSpace(o.Legend) ? o.Name : $"{o.Name} ({o.Legend})"));
+        Log.Write($"scout: detected {(is2v2 ? "2v2" : "1v1")} opponents [{summary}]");
+        var players = await ScoutWithOcrFallbackAsync(_api, opponents, self.Region, self.Elo);
         LastPlayers = players;
         LastIs2v2 = is2v2;
         LastScoutAtUtc = DateTime.UtcNow;
         if (players.Count > 0)
+        {
+            await PortraitCache.PrefetchForPlayersAsync(players);
             OpponentsScouted?.Invoke(players, is2v2, viewport);
+        }
     }
 
-    public static async Task<List<ScoutPlayer>> ScoutWithOcrFallbackAsync(Api api, List<string> opponentNames, string? region, int? selfElo)
+    public static async Task<List<ScoutPlayer>> ScoutWithOcrFallbackAsync(
+        Api api,
+        List<VsDetector.OpponentScan> opponents,
+        string? region,
+        int? selfElo)
     {
-        var res = await api.ScoutAsync(opponentNames, region, selfElo);
+        var res = await api.ScoutAsync(opponents.Select(o => o.Name), opponents.Select(o => o.Legend), region, selfElo);
         var players = res.Players;
         for (var i = 0; i < players.Count; i++)
         {
             if (players[i].Found) continue;
             var fallbacks = NameOcr.GenerateOcrFallbacks(players[i].QueryName);
             if (fallbacks.Count == 0) continue;
+            var leg = i < opponents.Count ? opponents[i].Legend : null;
             try
             {
-                var retry = await api.ScoutAsync(fallbacks, region, selfElo);
+                var retry = await api.ScoutAsync(fallbacks, fallbacks.Select(_ => leg), region, selfElo);
                 var hit = retry.Players.FirstOrDefault(p => p.Found);
                 if (hit != null) players[i] = hit;
             }

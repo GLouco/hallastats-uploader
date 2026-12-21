@@ -27,12 +27,14 @@ static class VsDetector
         new(0.746f, 0.268f, 0.160f, 0.112f), // Slot 3: Right-Outer (Team B)
     ];
 
-    public sealed record CardScan(int Slot, string? PlayerName, List<string> RawLines);
+    public sealed record CardScan(int Slot, string? PlayerName, string? LegendName, List<string> RawLines);
+    public sealed record OpponentScan(string Name, string? Legend);
     public sealed record DetectionResult(
         bool IsLoadingScreen,
         bool Is2v2,
         string HeaderText,
         List<CardScan> Cards,
+        List<OpponentScan> Opponents,
         List<string> OpponentNames);
 
     /// <summary>Fast live check: captures ONLY the small top header bar first (~1-2ms); captures card headers only when LOADING matches.</summary>
@@ -41,19 +43,19 @@ static class VsDetector
         using var headerBmp = ScreenCapture.CaptureRegion(WindowMonitor.NormToPixels(viewport16x9, HeaderRoi.X, HeaderRoi.Y, HeaderRoi.W, HeaderRoi.H));
         var headerText = await NameOcr.ReadRawTextAsync(headerBmp, scale: 2.5f);
         if (!IsLoadingHeader(headerText, out var is2v2))
-            return new DetectionResult(false, false, headerText, new(), new());
+            return new DetectionResult(false, false, headerText, new(), new(), new());
 
         var rois = is2v2 ? Cards2v2 : Cards1v1;
         var cards = new List<CardScan>(rois.Length);
         for (var i = 0; i < rois.Length; i++)
         {
             using var cardBmp = ScreenCapture.CaptureRegion(WindowMonitor.NormToPixels(viewport16x9, rois[i].X, rois[i].Y, rois[i].W, rois[i].H));
-            var (ign, raw) = await NameOcr.ExtractPlayerNameAsync(cardBmp);
-            cards.Add(new CardScan(i, ign, raw));
+            var (ign, legend, raw) = await NameOcr.ExtractCardAsync(cardBmp);
+            cards.Add(new CardScan(i, ign, legend, raw));
         }
 
         var opponents = PickOpponents(cards, is2v2, selfName);
-        return new DetectionResult(true, is2v2, headerText, cards, opponents);
+        return new DetectionResult(true, is2v2, headerText, cards, opponents, opponents.Select(o => o.Name).ToList());
     }
 
     /// <summary>Offline verification entry point: runs exact same ROI cropping + OCR pipeline on a saved screenshot.</summary>
@@ -63,19 +65,19 @@ static class VsDetector
         using var headerBmp = ScreenCapture.CropFromBitmap(fullImage, WindowMonitor.NormToPixels(vp, HeaderRoi.X, HeaderRoi.Y, HeaderRoi.W, HeaderRoi.H));
         var headerText = await NameOcr.ReadRawTextAsync(headerBmp, scale: 2.5f);
         if (!IsLoadingHeader(headerText, out var is2v2))
-            return new DetectionResult(false, false, headerText, new(), new());
+            return new DetectionResult(false, false, headerText, new(), new(), new());
 
         var rois = is2v2 ? Cards2v2 : Cards1v1;
         var cards = new List<CardScan>(rois.Length);
         for (var i = 0; i < rois.Length; i++)
         {
             using var cardBmp = ScreenCapture.CropFromBitmap(fullImage, WindowMonitor.NormToPixels(vp, rois[i].X, rois[i].Y, rois[i].W, rois[i].H));
-            var (ign, raw) = await NameOcr.ExtractPlayerNameAsync(cardBmp);
-            cards.Add(new CardScan(i, ign, raw));
+            var (ign, legend, raw) = await NameOcr.ExtractCardAsync(cardBmp);
+            cards.Add(new CardScan(i, ign, legend, raw));
         }
 
         var opponents = PickOpponents(cards, is2v2, selfName);
-        return new DetectionResult(true, is2v2, headerText, cards, opponents);
+        return new DetectionResult(true, is2v2, headerText, cards, opponents, opponents.Select(o => o.Name).ToList());
     }
 
     public static bool IsLoadingHeader(string? headerText, out bool is2v2)
@@ -88,7 +90,7 @@ static class VsDetector
         return true;
     }
 
-    static List<string> PickOpponents(List<CardScan> cards, bool is2v2, string? selfName)
+    static List<OpponentScan> PickOpponents(List<CardScan> cards, bool is2v2, string? selfName)
     {
         var half = is2v2 ? 2 : 1;
         var selfSide = -1; // 0 = left team, 1 = right team
@@ -110,13 +112,13 @@ static class VsDetector
         var start = oppSide == 0 ? 0 : half;
         var end = oppSide == 0 ? half : cards.Count;
 
-        var results = new List<string>();
+        var results = new List<OpponentScan>();
         for (var i = start; i < end; i++)
         {
             var name = cards[i].PlayerName;
             if (string.IsNullOrWhiteSpace(name)) continue;
             if (!string.IsNullOrWhiteSpace(selfName) && NamesMatch(name, selfName)) continue;
-            results.Add(name);
+            results.Add(new OpponentScan(name, cards[i].LegendName));
         }
         return results;
     }
