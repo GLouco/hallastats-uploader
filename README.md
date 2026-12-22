@@ -109,6 +109,21 @@ cd hallastats-uploader
 - Set the `HALLASTATS_UPLOADER_HOME` environment variable to use a different settings folder; `SiteUrl` in its
   `config.json` can point the app at a local test server. The default is always `https://hallastats.app`.
 
+## Linux
+
+Unpack `HallaStats-Uploader-linux-x64.tar.gz` and run `./install.sh` (current user only, no root), then open **HallaStats
+Replay Uploader** from your app menu. `./install.sh --uninstall` removes it.
+
+- 64-bit Intel/AMD, GTK 3 and glibc 2.38 or newer (Ubuntu 24.04+, Debian 13+, Fedora 39+, current Arch). No .NET needed.
+- The replay folder is inside Brawlhalla's Proton prefix:
+  `<Steam library>/steamapps/compatdata/291550/pfx/drive_c/users/steamuser/BrawlhallaReplays`. *Find automatically* looks
+  in every Steam library, including Flatpak and Snap Steam.
+- The tray icon needs a desktop that shows AppIndicators (GNOME needs an extension). Without one, start the app again to
+  get the window back. `--headless` runs with no window at all.
+- Settings, token and log are in `~/.config/HallaStatsUploader`.
+- Build it with `./build-linux.sh` (needs the .NET 10 SDK, clang and zlib headers). The code is in [`linux/`](linux); the
+  watcher and uploader are the same files as the Windows app.
+
 ## License
 
 [MIT](LICENSE). HallaStats is a fan project and isn't affiliated with Blue Mammoth Games or Ubisoft.

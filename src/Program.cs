@@ -49,7 +49,7 @@ static class Program
             seconds, status = engine.Status.ToString(), statusText = engine.StatusText, lastError = engine.LastError,
             uploadsThisRun = uploads, knownHashes = state.Uploaded.Count, baseline = state.Baseline.Count, pending = engine.PendingCount,
         };
-        File.WriteAllText(Path.Combine(Config.Home, "selftest.json"), JsonSerializer.Serialize(result, Config.Json));
+        File.WriteAllText(Path.Combine(Config.Home, "selftest.json"), JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true }));
         Log.Write($"selftest done: {uploads.Count} uploads, status {engine.Status}");
         return uploads.Count > 0 || state.Uploaded.Count > 0 ? 0 : 2;
     }

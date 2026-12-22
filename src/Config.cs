@@ -28,6 +28,11 @@ public sealed class Config
     public static IEnumerable<string> ReplayFolderCandidates()
     {
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (OperatingSystem.IsLinux())
+        {
+            foreach (var p in LinuxReplayFolders.Candidates(home)) yield return p;
+            yield break;
+        }
         yield return Path.Combine(home, "BrawlhallaReplays");
         var docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
         if (!string.IsNullOrEmpty(docs)) yield return Path.Combine(docs, "BrawlhallaReplays");
@@ -49,15 +54,13 @@ public sealed class Config
     }
 
     static string FilePath => Path.Combine(Home, "config.json");
-    internal static readonly JsonSerializerOptions Json = new() { WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.Never };
-
     public static Config Load()
     {
         try
         {
             if (File.Exists(FilePath))
             {
-                var c = JsonSerializer.Deserialize<Config>(File.ReadAllText(FilePath), Json) ?? new Config();
+                var c = JsonSerializer.Deserialize(File.ReadAllText(FilePath), StoreJson.Default.Config) ?? new Config();
                 if (string.IsNullOrWhiteSpace(c.ReplayFolder)) c.ReplayFolder = DefaultReplayFolder();
                 return c;
             }
@@ -66,7 +69,7 @@ public sealed class Config
         return new Config();
     }
 
-    public void Save() => AtomicFile.Write(FilePath, JsonSerializer.Serialize(this, Json));
+    public void Save() => AtomicFile.Write(FilePath, JsonSerializer.Serialize(this, StoreJson.Default.Config));
 
     public string Site => (string.IsNullOrWhiteSpace(SiteUrl) ? DefaultSite : SiteUrl).TrimEnd('/');
 }
@@ -87,7 +90,7 @@ public sealed class State
     {
         try
         {
-            if (File.Exists(FilePath)) return JsonSerializer.Deserialize<State>(File.ReadAllText(FilePath), Config.Json) ?? new State();
+            if (File.Exists(FilePath)) return JsonSerializer.Deserialize(File.ReadAllText(FilePath), StoreJson.Default.State) ?? new State();
         }
         catch (Exception e) { Log.Write($"state unreadable, starting empty: {e.Message}"); }
         return new State();
@@ -95,10 +98,50 @@ public sealed class State
 
     public void Save()
     {
-        lock (Gate) AtomicFile.Write(FilePath, JsonSerializer.Serialize(this, Config.Json));
+        lock (Gate) AtomicFile.Write(FilePath, JsonSerializer.Serialize(this, StoreJson.Default.State));
     }
 
     public static string FileKey(FileInfo f) => $"{f.FullName}|{f.Length}|{f.LastWriteTimeUtc.Ticks}";
+}
+
+/// <summary>Source-generated JSON for the local files (works in the ahead-of-time compiled Linux build too).</summary>
+[JsonSourceGenerationOptions(WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.Never)]
+[JsonSerializable(typeof(Config))]
+[JsonSerializable(typeof(State))]
+sealed partial class StoreJson : JsonSerializerContext;
+
+/// <summary>Brawlhalla (Steam app 291550) runs through Proton on Linux, so its "user folder" is inside the Proton prefix
+/// of whichever Steam library the game is installed in.</summary>
+static class LinuxReplayFolders
+{
+    const string InPrefix = "steamapps/compatdata/291550/pfx";
+
+    public static IEnumerable<string> Candidates(string home)
+    {
+        string[] roots =
+        [
+            Path.Combine(home, ".local/share/Steam"),
+            Path.Combine(home, ".steam/steam"),
+            Path.Combine(home, ".var/app/com.valvesoftware.Steam/.local/share/Steam"), // Flatpak
+            Path.Combine(home, "snap/steam/common/.local/share/Steam"),
+        ];
+        var libraries = roots.SelectMany(r => Libraries(r).Prepend(r)).Distinct().ToList();
+        // libraries where the game has already run come first, so the default is right even before the first replay
+        foreach (var lib in libraries.OrderByDescending(l => Directory.Exists(Path.Combine(l, InPrefix))))
+            yield return Path.Combine(lib, InPrefix, "drive_c/users/steamuser/BrawlhallaReplays");
+        yield return Path.Combine(home, ".wine/drive_c/users", Environment.UserName, "BrawlhallaReplays");
+        yield return Path.Combine(home, "BrawlhallaReplays");
+    }
+
+    /// <summary>Extra Steam libraries (other drives, SD cards) listed in libraryfolders.vdf.</summary>
+    static IEnumerable<string> Libraries(string root)
+    {
+        string text;
+        try { text = File.ReadAllText(Path.Combine(root, "steamapps/libraryfolders.vdf")); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
+        return System.Text.RegularExpressions.Regex.Matches(text, "\"path\"\\s+\"([^\"]+)\"")
+            .Select(m => m.Groups[1].Value.Replace("\\\\", "\\")).ToList();
+    }
 }
 
 static class AtomicFile
@@ -106,7 +149,14 @@ static class AtomicFile
     public static void Write(string path, string text)
     {
         var tmp = path + ".tmp";
-        File.WriteAllText(tmp, text);
+        if (OperatingSystem.IsWindows()) File.WriteAllText(tmp, text);
+        else
+        {
+            // config.json holds the upload token: readable by this user only
+            File.Delete(tmp);
+            using var s = new FileStream(tmp, new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite });
+            s.Write(System.Text.Encoding.UTF8.GetBytes(text));
+        }
         File.Move(tmp, path, overwrite: true);
     }
 }
