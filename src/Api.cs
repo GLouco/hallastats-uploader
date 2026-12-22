@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 
 namespace HallaStatsUploader;
 
@@ -65,6 +66,18 @@ public sealed class MeSession
     [JsonPropertyName("endElo")] public int? EndElo { get; set; }
 }
 
+public sealed record PreflightRequest(IReadOnlyList<FileMeta> Files);
+public sealed record CompleteRequest(string Sha256, string R2Key, string Filename);
+
+/// <summary>Source-generated JSON for the site's API (works in the ahead-of-time compiled Linux build too).</summary>
+[JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
+[JsonSerializable(typeof(PreflightRequest))]
+[JsonSerializable(typeof(CompleteRequest))]
+[JsonSerializable(typeof(PreflightResult))]
+[JsonSerializable(typeof(CompleteResult))]
+[JsonSerializable(typeof(MeResult))]
+sealed partial class ApiJson : JsonSerializerContext;
+
 public sealed class ApiException(string message, HttpStatusCode? status = null) : Exception(message)
 {
     public HttpStatusCode? Status { get; } = status;
@@ -86,7 +99,7 @@ public sealed class Api(Func<Config> config)
         return r;
     }
 
-    static async Task<T> Read<T>(HttpResponseMessage res)
+    static async Task<T> Read<T>(HttpResponseMessage res, JsonTypeInfo<T> type)
     {
         if (!res.IsSuccessStatusCode)
         {
@@ -99,21 +112,21 @@ public sealed class Api(Func<Config> config)
             catch { }
             throw new ApiException(msg, res.StatusCode);
         }
-        return (await res.Content.ReadFromJsonAsync<T>()) ?? throw new ApiException("Empty answer from the site.");
+        return (await res.Content.ReadFromJsonAsync(type)) ?? throw new ApiException("Empty answer from the site.");
     }
 
     public async Task<MeResult> Me(CancellationToken ct = default)
     {
         using var res = await Http.SendAsync(Req(HttpMethod.Get, "/api/uploader/me"), ct);
-        return await Read<MeResult>(res);
+        return await Read(res, ApiJson.Default.MeResult);
     }
 
     public async Task<PreflightResult> Preflight(IReadOnlyList<FileMeta> files, CancellationToken ct = default)
     {
         var r = Req(HttpMethod.Post, "/api/uploader/preflight");
-        r.Content = JsonContent.Create(new { files });
+        r.Content = JsonContent.Create(new PreflightRequest(files), ApiJson.Default.PreflightRequest);
         using var res = await Http.SendAsync(r, ct);
-        return await Read<PreflightResult>(res);
+        return await Read(res, ApiJson.Default.PreflightResult);
     }
 
     public async Task Put(PreflightUpload u, byte[] bytes, CancellationToken ct = default)
@@ -127,8 +140,8 @@ public sealed class Api(Func<Config> config)
     public async Task<CompleteResult> Complete(string sha256, string r2Key, string filename, CancellationToken ct = default)
     {
         var r = Req(HttpMethod.Post, "/api/uploader/complete");
-        r.Content = JsonContent.Create(new { sha256, r2Key, filename });
+        r.Content = JsonContent.Create(new CompleteRequest(sha256, r2Key, filename), ApiJson.Default.CompleteRequest);
         using var res = await Http.SendAsync(r, ct);
-        return await Read<CompleteResult>(res);
+        return await Read(res, ApiJson.Default.CompleteResult);
     }
 }
