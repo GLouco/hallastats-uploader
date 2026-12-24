@@ -20,10 +20,19 @@ sealed class MainForm : Form
     readonly Action _onOpenOverlay;
     readonly Action _onOpenCodex;
     readonly Action _onOpenSettings;
+    readonly Action _onUploadExisting;
 
     readonly Panel _bar;
     readonly Panel _statusDot;
     readonly Label _statusLabel;
+    readonly Panel _banner;
+    readonly Label _bannerTitle;
+    readonly Label _bannerText;
+    readonly System.Windows.Forms.Timer _bannerTimer;
+    readonly Panel _strip;
+    readonly Label _stripLabel;
+    readonly Button _btnExisting;
+    readonly ToolTip _stripTip = new();
     readonly Panel _hostPanel;
     readonly Label _loadingLabel;
     readonly System.Windows.Forms.Timer _idleDisposeTimer;
@@ -39,13 +48,15 @@ sealed class MainForm : Form
         Action<string> onTokenReceived,
         Action onOpenOverlay,
         Action onOpenCodex,
-        Action onOpenSettings)
+        Action onOpenSettings,
+        Action onUploadExisting)
     {
         _getConfig = getConfig;
         _onTokenReceived = onTokenReceived;
         _onOpenOverlay = onOpenOverlay;
         _onOpenCodex = onOpenCodex;
         _onOpenSettings = onOpenSettings;
+        _onUploadExisting = onUploadExisting;
         _pendingUrl = getConfig().Site + "/";
 
         Text = "HallaStats Desktop";
@@ -98,6 +109,7 @@ sealed class MainForm : Form
         _statusLabel = new Label
         {
             AutoSize = true,
+            UseMnemonic = false,
             ForeColor = TextMuted,
             Text = "Watching for new replays",
             Margin = new Padding(0, 1, 0, 0),
@@ -138,7 +150,41 @@ sealed class MainForm : Form
         };
         _hostPanel.Controls.Add(_loadingLabel);
 
+        // Shown after Save / pairing: did the setup work?
+        _banner = new Panel { Dock = DockStyle.Top, Height = 52, Visible = false };
+        _bannerTitle = new Label { AutoSize = true, UseMnemonic = false, ForeColor = Color.White, Font = new Font("Segoe UI", 10f, FontStyle.Bold), Location = new Point(12, 6), BackColor = Color.Transparent };
+        _bannerText = new Label { AutoSize = false, UseMnemonic = false, AutoEllipsis = true, ForeColor = Color.White, Location = new Point(12, 28), Height = 20, BackColor = Color.Transparent };
+        var btnDismiss = MakeBarButton("Dismiss", "Hide this message");
+        btnDismiss.Click += (_, _) => HideBanner();
+        _banner.Controls.AddRange([btnDismiss, _bannerTitle, _bannerText]);
+        _banner.Layout += (_, _) =>
+        {
+            btnDismiss.Location = new Point(_banner.Width - btnDismiss.Width - 12, (_banner.Height - btnDismiss.Height) / 2);
+            _bannerText.Width = Math.Max(50, btnDismiss.Left - 24);
+        };
+        _bannerTimer = new System.Windows.Forms.Timer { Interval = 20_000 };
+        _bannerTimer.Tick += (_, _) => HideBanner();
+
+        // Always there: the watched folder, the last upload, and older-replay progress
+        _strip = new Panel { Dock = DockStyle.Bottom, Height = 34, BackColor = BarBg };
+        _strip.Paint += (_, e) =>
+        {
+            using var pen = new Pen(BarBorder);
+            e.Graphics.DrawLine(pen, 0, 0, _strip.Width, 0);
+        };
+        _stripLabel = new Label { AutoSize = false, UseMnemonic = false, AutoEllipsis = true, ForeColor = TextMuted, Font = new Font("Segoe UI", 8.5f), Location = new Point(12, 9), Height = 18, BackColor = Color.Transparent };
+        _btnExisting = MakeBarButton("Upload existing replays…", "Upload replays from before you set up the app");
+        _btnExisting.Click += (_, _) => _onUploadExisting();
+        _strip.Controls.AddRange([_btnExisting, _stripLabel]);
+        _strip.Layout += (_, _) =>
+        {
+            _btnExisting.Location = new Point(_strip.Width - _btnExisting.Width - 10, (_strip.Height - _btnExisting.Height) / 2 + 1);
+            _stripLabel.Width = Math.Max(50, _btnExisting.Left - 24);
+        };
+
         Controls.Add(_hostPanel);
+        Controls.Add(_strip);
+        Controls.Add(_banner);
         Controls.Add(_bar);
 
         // Dispose WebView2 after 10 min hidden in tray to return idle RAM to ~25-35 MB
@@ -187,6 +233,38 @@ sealed class MainForm : Form
         };
         _statusDot.Invalidate();
         _statusLabel.Text = string.IsNullOrWhiteSpace(accountSummary) ? text : $"{text}  ·  {accountSummary}";
+    }
+
+    /// <summary>The bottom strip: which folder is watched and what was uploaded last (or how far a bulk upload is).</summary>
+    public void UpdateWatching(string folder, string? lastUpload, BackfillProgress? bulk)
+    {
+        if (IsDisposed) return;
+        var running = bulk is { Running: true };
+        _stripLabel.Text = running
+            ? $"Uploading existing replays: {bulk!.Done:N0} of {bulk.Total:N0}  ·  {bulk.Uploaded:N0} uploaded, {bulk.Already:N0} already on HallaStats, {bulk.Skipped:N0} skipped"
+            : $"{(Directory.Exists(folder) ? "Watching" : "Folder not found:")} {folder}  ·  {(lastUpload == null ? "No uploads from this PC yet" : $"Last upload: {lastUpload}")}";
+        _stripTip.SetToolTip(_stripLabel, _stripLabel.Text);
+        _btnExisting.Text = running ? "Stop" : "Upload existing replays…";
+        _strip.PerformLayout();
+    }
+
+    /// <summary>Green when the setup works, red when it doesn't. A problem stays until dismissed or fixed.</summary>
+    public void ShowBanner(bool ok, string title, string text)
+    {
+        if (IsDisposed) return;
+        _banner.BackColor = ok ? Color.FromArgb(21, 128, 61) : Color.FromArgb(185, 28, 28);
+        _bannerTitle.Text = title;
+        _bannerText.Text = text;
+        _stripTip.SetToolTip(_bannerText, text);
+        _banner.Visible = true;
+        _bannerTimer.Stop();
+        if (ok) _bannerTimer.Start();
+    }
+
+    void HideBanner()
+    {
+        _bannerTimer.Stop();
+        _banner.Visible = false;
     }
 
     public void ShowAndNavigate(string? pathOrUrl = null)
@@ -288,6 +366,8 @@ sealed class MainForm : Form
     {
         _allowClose = true;
         _idleDisposeTimer.Stop();
+        _bannerTimer.Dispose();
+        _stripTip.Dispose();
         SaveBounds();
         DisposeWebView();
         if (!IsDisposed) Close();

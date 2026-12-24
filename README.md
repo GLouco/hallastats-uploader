@@ -75,13 +75,15 @@ It runs quietly in your tray and **starts with Windows** by default, so you neve
 ### Tray menu
 
 Status (Connected / Uploading / Idle, your Elo and current ranked session) · **Upload latest replay** · **Scan folder
-now** · **Backfill older replays…** · **Open HallaStats** · **Open replay folder** · **Settings…** · **Pause uploads** ·
+now** · **Backfill older replays…** (shows progress and stops a running one) · **Open HallaStats** · **Open replay folder** · **Settings…** · **Pause uploads** ·
 **Start with Windows** · **Upload notifications** · **Quit**.
 
 ## How it works
 
-- On first run it notes every replay already in the folder and does **not** upload those. Use *Upload latest replay*
-  or *Backfill older replays…* if you want them.
+- On first run it notes every replay already in the folder and does **not** upload those. Use *Upload latest replay*,
+  *Backfill older replays…* or the main window's **Upload existing replays…** button if you want them. That scans your
+  replay folder (or one you pick), newest first, skips empty files and anything already on HallaStats, and shows a
+  counter. New matches go ahead of it. If you stop it or quit, start it again: finished files are skipped.
 - New files are picked up by a folder watcher (plus a scan at start-up). A file is only uploaded once it has stopped
   changing for 3 seconds and no other program still has it open for writing, so half-written replays are never sent.
 - For each file: SHA-256 of its bytes → skipped if this PC already uploaded it → `POST /api/uploader/preflight` (the
@@ -104,6 +106,8 @@ cd hallastats-uploader
 
 - `HallaStats-Uploader.exe --selftest 20` runs the watcher and uploader with no UI for 20 seconds and writes
   `selftest.json` next to the config.
+- Add `--backfill` to `--selftest` to upload the files that were already in the folder too.
+- `--test-setup <folder>` saves pictures of the setup banner and status strip.
 - `--portable` (or `--no-install`) runs the exe where it is: no copy to `%LocalAppData%` and no automatic Start with
   Windows. Builds run from `bin\Debug` / `bin\Release` or under a debugger behave the same way.
 - Set the `HALLASTATS_UPLOADER_HOME` environment variable to use a different settings folder; `SiteUrl` in its

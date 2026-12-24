@@ -3,7 +3,15 @@ using System.Security.Cryptography;
 
 namespace HallaStatsUploader;
 
-public sealed record UploadedMatch(string Filename, long? MatchId, string? Link, bool Queued, bool Duplicate);
+/// <summary>Backfill: an older replay from "Upload existing replays", not a match that was just played.</summary>
+public sealed record UploadedMatch(string Filename, long? MatchId, string? Link, bool Queued, bool Duplicate, bool Backfill = false);
+
+/// <summary>Counter for "Upload existing replays". Already = on HallaStats before; Skipped = unreadable or refused.</summary>
+public sealed record BackfillProgress(int Total, int Uploaded, int Already, int Skipped)
+{
+    public int Done => Uploaded + Already + Skipped;
+    public bool Running => Done < Total;
+}
 
 /// <summary>
 /// Watches the replay folder and uploads new .replay files.
@@ -19,6 +27,7 @@ public sealed class Engine : IDisposable
     public static readonly TimeSpan SettleTime = TimeSpan.FromSeconds(3);
     const long MaxBytes = 1024 * 1024;
     const int Batch = 20;
+    const int BackfillBatch = 5;
 
     public enum Phase { Idle, Uploading, Paused, NeedsToken, NoFolder, Error }
 
@@ -26,6 +35,9 @@ public sealed class Engine : IDisposable
     readonly State _state;
     readonly Api _api;
     readonly ConcurrentDictionary<string, DateTime> _pending = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Older replays still to do → their place in line (newest first). New matches always go before them.</summary>
+    readonly ConcurrentDictionary<string, int> _backfill = new(StringComparer.OrdinalIgnoreCase);
+    readonly object _backfillGate = new();
     readonly SemaphoreSlim _run = new(1, 1);
     FileSystemWatcher? _watcher;
     System.Threading.Timer? _tick;
@@ -36,12 +48,16 @@ public sealed class Engine : IDisposable
     public string StatusText { get; private set; } = "Starting…";
     public string? LastError { get; private set; }
     public int SessionUploads { get; private set; }
+    /// <summary>The running (or last finished) "Upload existing replays" run; null if there was none since start-up.</summary>
+    public BackfillProgress? Backfill { get; private set; }
 
     /// <summary>Fired after each successful upload (includes matchId and queued flag for post-match recap polling).</summary>
     public event Action<UploadedMatch>? Uploaded;
     /// <summary>Fired immediately when a brand-new .replay file is first detected in the replay folder (e.g. match end).</summary>
     public event Action<string>? ReplayDetected;
     public event Action? Changed;
+    /// <summary>Fired once when an "Upload existing replays" run has handled every file.</summary>
+    public event Action<BackfillProgress>? BackfillFinished;
 
     public Engine(Func<Config> config, State state)
     {
@@ -103,18 +119,74 @@ public sealed class Engine : IDisposable
     }
 
     /// <summary>Queues files the watcher may have missed. backfill: also files from before setup.</summary>
-    public int ScanFolder(bool backfill)
+    public int ScanFolder(bool backfill, string? folder = null)
     {
-        var dir = _config().ReplayFolder;
+        var dir = folder ?? _config().ReplayFolder;
         if (!Directory.Exists(dir)) return 0;
         int n = 0;
-        foreach (var f in new DirectoryInfo(dir).EnumerateFiles("*.replay"))
+        var files = new DirectoryInfo(dir).EnumerateFiles("*.replay");
+        if (backfill) n = QueueBackfill(files);
+        else foreach (var f in files)
         {
-            if (!backfill && _state.Baseline.Contains(State.FileKey(f))) continue;
+            if (_state.Baseline.Contains(State.FileKey(f))) continue;
             if (_pending.TryAdd(f.FullName, DateTime.UtcNow)) n++;
         }
         Log.Write($"scan ({(backfill ? "backfill" : "new only")}): {n} files queued");
         return n;
+    }
+
+    int QueueBackfill(IEnumerable<FileInfo> files)
+    {
+        int n = 0;
+        lock (_backfillGate)
+        {
+            var before = Backfill is { Running: true } b ? b : new BackfillProgress(0, 0, 0, 0);
+            foreach (var f in files.OrderByDescending(x => x.LastWriteTimeUtc))
+            {
+                if (_pending.ContainsKey(f.FullName)) continue;
+                _backfill[f.FullName] = before.Total + n;
+                if (_pending.TryAdd(f.FullName, DateTime.MinValue)) n++;
+                else _backfill.TryRemove(f.FullName, out _); // the watcher queued it first: it's a new match
+            }
+            if (n > 0) Backfill = before with { Total = before.Total + n };
+        }
+        if (n > 0) Changed?.Invoke();
+        return n;
+    }
+
+    /// <summary>Drops the older replays still waiting. The few already being sent finish.</summary>
+    public void StopBackfill()
+    {
+        lock (_backfillGate)
+        {
+            foreach (var path in _backfill.Keys) { _backfill.TryRemove(path, out _); _pending.TryRemove(path, out _); }
+            if (Backfill is { Running: true } b) Backfill = b with { Total = b.Done };
+        }
+        Log.Write("existing replays: stopped");
+        Changed?.Invoke();
+    }
+
+    enum Outcome { Uploaded, Already, Skipped }
+
+    /// <summary>Takes a file off the queue for good and counts it if it belongs to an "Upload existing replays" run.</summary>
+    void Settle(string path, Outcome outcome)
+    {
+        _pending.TryRemove(path, out _);
+        BackfillProgress? finished = null;
+        lock (_backfillGate)
+        {
+            if (!_backfill.TryRemove(path, out _) || Backfill is not { } b) return;
+            Backfill = outcome switch
+            {
+                Outcome.Uploaded => b with { Uploaded = b.Uploaded + 1 },
+                Outcome.Already => b with { Already = b.Already + 1 },
+                _ => b with { Skipped = b.Skipped + 1 },
+            };
+            if (!Backfill.Running) finished = Backfill;
+        }
+        if (finished == null) return;
+        Log.Write($"existing replays done: {finished.Uploaded} uploaded, {finished.Already} already there, {finished.Skipped} skipped");
+        BackfillFinished?.Invoke(finished);
     }
 
     /// <summary>The newest replay in the folder, even one from before setup.</summary>
@@ -142,14 +214,15 @@ public sealed class Engine : IDisposable
             if (_pending.IsEmpty) { if (Status != Phase.Error) Set(Phase.Idle, "Watching for new replays"); return; }
 
             var ready = new List<(FileInfo f, byte[] bytes, string sha)>();
-            foreach (var (path, seen) in _pending.ToArray())
+            foreach (var (path, seen) in _pending.ToArray().OrderBy(p => _backfill.TryGetValue(p.Key, out var place) ? place : -1))
             {
-                if (ready.Count >= Batch) break;
+                // older replays go in small batches, so a match you just finished never waits long
+                if (ready.Count >= (_backfill.ContainsKey(path) ? BackfillBatch : Batch)) break;
                 var f = new FileInfo(path);
-                if (!f.Exists) { _pending.TryRemove(path, out _); continue; }
+                if (!f.Exists) { Settle(path, Outcome.Skipped); continue; }
                 // still being written? (changed in the last few seconds)
                 if (DateTime.UtcNow - f.LastWriteTimeUtc < SettleTime || DateTime.UtcNow - seen < SettleTime && seen != DateTime.MinValue) continue;
-                if (f.Length == 0 || f.Length > MaxBytes) { _pending.TryRemove(path, out _); Log.Write($"skip {f.Name}: size {f.Length}"); continue; }
+                if (f.Length == 0 || f.Length > MaxBytes) { Settle(path, Outcome.Skipped); Log.Write($"skip {f.Name}: size {f.Length}"); continue; }
                 byte[] bytes;
                 try
                 {
@@ -159,11 +232,13 @@ public sealed class Engine : IDisposable
                     s.ReadExactly(bytes);
                 }
                 catch (IOException) { continue; } // still locked by the game: try again next second
-                catch (UnauthorizedAccessException) { _pending.TryRemove(path, out _); continue; }
+                catch (UnauthorizedAccessException) { Settle(path, Outcome.Skipped); continue; }
                 f.Refresh();
                 if (f.Length != bytes.Length) continue;
                 var sha = Convert.ToHexStringLower(SHA256.HashData(bytes));
-                if (_state.Uploaded.Contains(sha)) { _pending.TryRemove(path, out _); continue; }
+                if (_state.Uploaded.Contains(sha)) { Settle(path, Outcome.Already); continue; }
+                // two copies of one replay: the second waits for the next round, where it counts as already uploaded
+                if (ready.Any(r => r.sha == sha)) continue;
                 ready.Add((f, bytes, sha));
             }
             if (ready.Count == 0) return;
@@ -187,22 +262,25 @@ public sealed class Engine : IDisposable
     {
         Set(Phase.Uploading, ready.Count == 1 ? $"Uploading {ready[0].f.Name}" : $"Uploading {ready.Count} replays");
         var metas = ready.Select(r => new FileMeta(r.sha, r.f.Name, r.bytes.Length, new DateTimeOffset(r.f.LastWriteTimeUtc).ToUnixTimeMilliseconds())).ToList();
+        var older = ready.Select(r => r.f.FullName).Where(_backfill.ContainsKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var pre = await _api.Preflight(metas);
         foreach (var sha in pre.Duplicates) MarkDone(ready.First(r => r.sha == sha).f.FullName, sha, counted: false);
         foreach (var rj in pre.Rejected)
         {
             var r = ready.FirstOrDefault(x => x.sha == rj.Sha256);
-            if (r.f != null) { _pending.TryRemove(r.f.FullName, out _); Log.Write($"rejected {r.f.Name}: {rj.Reason}"); }
+            if (r.f != null) { Settle(r.f.FullName, Outcome.Skipped); Log.Write($"rejected {r.f.Name}: {rj.Reason}"); }
         }
         foreach (var u in pre.Uploads)
         {
             var r = ready.First(x => x.sha == u.Sha256);
             await _api.Put(u, r.bytes);
             var done = await _api.Complete(u.Sha256, u.R2Key, r.f.Name);
-            if (!done.Ok) { _pending.TryRemove(r.f.FullName, out _); Log.Write($"site refused {r.f.Name}: {done.Error}"); continue; }
+            if (!done.Ok) { Settle(r.f.FullName, Outcome.Skipped); Log.Write($"site refused {r.f.Name}: {done.Error}"); continue; }
+            _state.LastUploadName = r.f.Name;
             MarkDone(r.f.FullName, u.Sha256, counted: true);
+            Changed?.Invoke();
             Log.Write($"uploaded {r.f.Name} → {(done.Link ?? "(no link)")} queued={done.Queued} duplicate={done.Duplicate}");
-            Uploaded?.Invoke(new UploadedMatch(r.f.Name, done.MatchId, done.Link, done.Queued, done.Duplicate));
+            Uploaded?.Invoke(new UploadedMatch(r.f.Name, done.MatchId, done.Link, done.Queued, done.Duplicate, older.Contains(r.f.FullName)));
         }
         _state.Save();
         Set(Phase.Idle, "Watching for new replays");
@@ -210,8 +288,8 @@ public sealed class Engine : IDisposable
 
     void MarkDone(string path, string sha, bool counted)
     {
-        _pending.TryRemove(path, out _);
         _state.Uploaded.Add(sha);
+        Settle(path, counted ? Outcome.Uploaded : Outcome.Already);
         if (!counted) return;
         _state.UploadedCount++;
         _state.LastUploadUtc = DateTime.UtcNow;

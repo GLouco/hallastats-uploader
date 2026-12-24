@@ -112,6 +112,8 @@ public sealed class State
     public HashSet<string> Baseline { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public int UploadedCount { get; set; }
     public DateTime? LastUploadUtc { get; set; }
+    /// <summary>File name of the last replay uploaded from this PC (shown in the status strip and tray menu).</summary>
+    public string? LastUploadName { get; set; }
 
     static string FilePath => Path.Combine(Config.Home, "uploaded-hashes.json");
     static readonly object Gate = new();

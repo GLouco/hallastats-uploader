@@ -25,6 +25,10 @@ static class Program
             return TestLastMatchRich(outDir);
         }
 
+        // --test-setup [outDir]: the main window's setup banner + status strip in each state (no web page, no network)
+        var tsu = Array.IndexOf(args, "--test-setup");
+        if (tsu >= 0) return TestSetup(args.Length > tsu + 1 ? args[tsu + 1] : Config.Home);
+
         // --test-lifecycle [outJsonPath]: verifies podium grace/hysteresis, recap extension, LOADING override, and 3s passive scout hide
         var tl = Array.IndexOf(args, "--test-lifecycle");
         if (tl >= 0)
@@ -52,10 +56,10 @@ static class Program
             return TestScout(imgPath, selfName, outPath);
         }
 
-        // --selftest <seconds>: no UI. Runs the watcher + uploader with the saved config for that long, then writes
+        // --selftest <seconds> [--backfill]: no UI. Runs the watcher + uploader with the saved config for that long, then writes
         // selftest.json next to the config and exits (exit code 0 = at least one upload or duplicate handled, 2 = none).
         var st = Array.IndexOf(args, "--selftest");
-        if (st >= 0) return SelfTest(args.Length > st + 1 && int.TryParse(args[st + 1], out var s) ? s : 20);
+        if (st >= 0) return SelfTest(args.Length > st + 1 && int.TryParse(args[st + 1], out var s) ? s : 20, args.Contains("--backfill"));
 
         if (args.Contains("--settings-only")) // debug: just the settings window, no tray / watcher
         {
@@ -92,7 +96,38 @@ static class Program
         return 0;
     }
 
-    static int SelfTest(int seconds)
+    static int TestSetup(string outDir)
+    {
+        ApplicationConfiguration.Initialize();
+        Directory.CreateDirectory(outDir);
+        var folder = Path.GetTempPath();
+        using var form = new MainForm(() => new Config(), _ => { }, () => { }, () => { }, () => { }, () => { });
+        form.ClientSize = new Size(1100, 560);
+        form.Show();
+        void Shot(string file)
+        {
+            Application.DoEvents();
+            using var bmp = new Bitmap(form.Width, form.Height);
+            form.DrawToBitmap(bmp, new Rectangle(0, 0, form.Width, form.Height));
+            bmp.Save(Path.Combine(outDir, file), System.Drawing.Imaging.ImageFormat.Png);
+        }
+        const string who = "TestPlayer · 1,850 Elo";
+        form.UpdateStatus(Engine.Phase.Idle, "Watching for new replays", who);
+        form.UpdateWatching(folder, null, null);
+        form.ShowBanner(true, $"Connected & watching · {who}", $"Play a match and it uploads by itself seconds after the replay is saved. Watching {folder}");
+        Shot("setup_ok.png");
+        form.UpdateWatching(folder, "[10.02] Brawlhaven (3) (24 Dec 14:32)", new BackfillProgress(212, 20, 12, 2));
+        Shot("setup_bulk.png");
+        form.UpdateStatus(Engine.Phase.Error, "Not connected: Token rejected", null);
+        form.UpdateWatching(@"C:\Users\Someone\With A Very Long Folder Name\That Goes On\And On\And On\And On Again\BrawlhallaReplays", "[10.02] Brawlhaven (3) (24 Dec 14:32)", null);
+        form.ShowBanner(false, "Not connected", "Token rejected. Check your token in Settings.");
+        form.Size = form.MinimumSize;
+        Shot("setup_error_small.png");
+        form.ForceClose();
+        return 0;
+    }
+
+    static int SelfTest(int seconds, bool backfill)
     {
         var cfg = Config.Load();
         var state = State.Load();
@@ -100,11 +135,12 @@ static class Program
         var uploads = new List<string>();
         engine.Uploaded += m => uploads.Add($"{m.Filename} -> {m.Link}");
         engine.Start();
+        if (backfill) engine.ScanFolder(backfill: true);
         Thread.Sleep(TimeSpan.FromSeconds(seconds));
         var result = new
         {
             seconds, status = engine.Status.ToString(), statusText = engine.StatusText, lastError = engine.LastError,
-            uploadsThisRun = uploads, knownHashes = state.Uploaded.Count, baseline = state.Baseline.Count, pending = engine.PendingCount,
+            uploadsThisRun = uploads, knownHashes = state.Uploaded.Count, baseline = state.Baseline.Count, pending = engine.PendingCount, backfill = engine.Backfill,
         };
         File.WriteAllText(Path.Combine(Config.Home, "selftest.json"), JsonSerializer.Serialize(result, Config.Json));
         Log.Write($"selftest done: {uploads.Count} uploads, status {engine.Status}");

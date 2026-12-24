@@ -32,6 +32,7 @@ sealed class TrayApp : ApplicationContext
     readonly ToolStripMenuItem _startup = new("Start with Windows") { CheckOnClick = true };
     readonly ToolStripMenuItem _recapNotify = new("Post-match grade toasts") { CheckOnClick = true };
     readonly ToolStripMenuItem _updateItem;
+    readonly ToolStripMenuItem _backfillItem = new("Backfill older replays…");
 
     readonly System.Windows.Forms.Timer _meTimer = new() { Interval = 5 * 60_000 };
     readonly Control _invoker = new();
@@ -39,6 +40,8 @@ sealed class TrayApp : ApplicationContext
     readonly EventWaitHandle _showSignal = new(false, EventResetMode.AutoReset, Installer.ShowEventName);
 
     MeResult? _me;
+    /// <summary>Why the site wouldn't confirm the token, or null once it has.</summary>
+    string? _meError;
     SessionResult? _lastSession;
     readonly LastMatchSnapshot _lastMatch = new();
     MainForm? _main;
@@ -91,8 +94,9 @@ sealed class TrayApp : ApplicationContext
         menu.Items.Add(_codexItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Upload latest replay", null, (_, _) => UploadLatest());
-        menu.Items.Add("Scan folder now", null, (_, _) => Scan(false));
-        menu.Items.Add("Backfill older replays…", null, (_, _) => Backfill());
+        menu.Items.Add("Scan folder now", null, (_, _) => Scan());
+        menu.Items.Add(_backfillItem);
+        _backfillItem.Click += (_, _) => UploadExisting();
         menu.Items.Add("Open replay folder", null, (_, _) => OpenExternal(_cfg.ReplayFolder));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Settings…", null, (_, _) => ShowSettings());
@@ -176,8 +180,15 @@ sealed class TrayApp : ApplicationContext
                 _scout.NotifyReplaySaved(vp);
             }
         });
+        _engine.BackfillFinished += b => OnUi(() =>
+        {
+            _icon.ShowBalloonTip(5000, "Existing replays done",
+                $"{b.Uploaded:N0} uploaded, {b.Already:N0} already on HallaStats, {b.Skipped:N0} skipped.", ToolTipIcon.Info);
+            _ = RefreshMe();
+        });
         _engine.Uploaded += m => OnUi(() =>
         {
+            if (m.Backfill) return; // an older replay: no "last match" card, recap or notification for each one
             if (m.MatchId is long id && !m.Duplicate)
             {
                 _lastMatch.IsAnalysing = true;
@@ -269,7 +280,8 @@ sealed class TrayApp : ApplicationContext
                 onTokenReceived: token => OnUi(() => ApplyPairedToken(token)),
                 onOpenOverlay: ToggleHud,
                 onOpenCodex: () => ToggleOverlay("/combos?overlay=1"),
-                onOpenSettings: ShowSettings);
+                onOpenSettings: ShowSettings,
+                onUploadExisting: UploadExisting);
             UpdateMainStatus();
         }
         return _main;
@@ -364,17 +376,49 @@ sealed class TrayApp : ApplicationContext
         _cfg.Save();
         _engine.Rewatch();
         _engine.Refresh();
-        _ = RefreshMe();
         UpdateMenu();
-        _icon.ShowBalloonTip(4000, "HallaStats Desktop Connected", "Replay auto-uploading is now active.", ToolTipIcon.Info);
+        _ = ConfirmSetup();
     }
 
     async Task RefreshMe()
     {
         if (string.IsNullOrWhiteSpace(_cfg.Token)) return;
-        try { _me = await _engine.Api.Me(); }
-        catch (Exception e) { Log.Write($"/me failed: {e.Message}"); }
+        try { _me = await _engine.Api.Me(); _meError = null; }
+        catch (Exception e)
+        {
+            Log.Write($"/me failed: {e.Message}");
+            if (e is ApiException { Unauthorized: true }) _me = null;
+            if (_me == null) _meError = e.Message; // a blip after a good answer keeps the last known account
+        }
         OnUi(UpdateMenu);
+    }
+
+    /// <summary>After Save or pairing: checks the token with the site, then says clearly whether everything works.</summary>
+    async Task ConfirmSetup()
+    {
+        _me = null;
+        _meError = null;
+        await RefreshMe();
+        OnUi(() =>
+        {
+            string title, text;
+            var ok = false;
+            if (string.IsNullOrWhiteSpace(_cfg.Token))
+                (title, text) = ("Not connected yet", "Add your upload token in Settings, then press Save.");
+            else if (_me == null)
+                (title, text) = ("Not connected", $"{_meError ?? "HallaStats didn't answer."} Check your token in Settings.");
+            else if (!Directory.Exists(_cfg.ReplayFolder))
+                (title, text) = ("Replay folder not found", $"{_cfg.ReplayFolder} doesn't exist. Pick your BrawlhallaReplays folder in Settings.");
+            else if (_cfg.Paused)
+                (title, text) = ("Connected, but paused", "Untick Pause uploads in the tray menu to upload new matches.");
+            else
+            {
+                ok = true;
+                (title, text) = ($"Connected & watching · {AccountSummary()}", $"Play a match and it uploads by itself seconds after the replay is saved. Watching {_cfg.ReplayFolder}");
+            }
+            if (_main is { IsDisposed: false, Visible: true }) _main.ShowBanner(ok, title, text);
+            else _toasts.ShowSetupResult(title, text, (t, b) => _icon.ShowBalloonTip(6000, t, b, ok ? ToolTipIcon.Info : ToolTipIcon.Warning));
+        });
     }
 
     string? AccountSummary()
@@ -392,7 +436,17 @@ sealed class TrayApp : ApplicationContext
     void UpdateMainStatus()
     {
         if (_main == null || _main.IsDisposed) return;
-        _main.UpdateStatus(_engine.Status, _engine.StatusText, AccountSummary());
+        var problem = _engine.Status == Engine.Phase.Idle ? _meError : null;
+        _main.UpdateStatus(problem == null ? _engine.Status : Engine.Phase.Error, problem == null ? _engine.StatusText : $"Not connected: {problem}", AccountSummary());
+        _main.UpdateWatching(_cfg.ReplayFolder, LastUpload(), _engine.Backfill);
+    }
+
+    string? LastUpload()
+    {
+        if (_engine.State.LastUploadUtc is not { } utc) return null;
+        var at = utc.ToLocalTime().ToString("d MMM HH:mm");
+        var name = _engine.State.LastUploadName;
+        return name == null ? at : $"{Path.GetFileNameWithoutExtension(name)} ({at})";
     }
 
     void UpdateMenu()
@@ -404,9 +458,13 @@ sealed class TrayApp : ApplicationContext
             Engine.Phase.NeedsToken => "○ Not connected",
             Engine.Phase.NoFolder => "○ Replay folder missing",
             Engine.Phase.Error => "▲ Problem",
-            _ => _me != null ? "● Connected · idle" : "● Idle",
+            _ => _me != null ? "● Connected · idle" : _meError != null ? "▲ Not connected" : "● Idle",
         };
         _status.Text = $"{label}: {_engine.StatusText}";
+        _status.ToolTipText = $"Watching {_cfg.ReplayFolder}{(LastUpload() is { } last ? $"\nLast upload: {last}" : "")}";
+        _backfillItem.Text = _engine.Backfill is { Running: true } b
+            ? $"Stop uploading older replays ({b.Done:N0} of {b.Total:N0})"
+            : "Backfill older replays…";
 
         if (_me != null)
         {
@@ -476,20 +534,48 @@ sealed class TrayApp : ApplicationContext
         _icon.ShowBalloonTip(2500, "HallaStats Desktop", name == null ? "No replays in the folder." : $"Uploading {name}…", ToolTipIcon.None);
     }
 
-    void Scan(bool backfill)
+    void Scan()
     {
-        var n = _engine.ScanFolder(backfill);
+        var n = _engine.ScanFolder(backfill: false);
         _engine.Refresh();
         _icon.ShowBalloonTip(2500, "HallaStats Desktop", n == 0 ? "No new replays found." : $"{n} replays queued.", ToolTipIcon.None);
     }
 
-    void Backfill()
+    /// <summary>The "Upload existing replays" button and tray item. While a run is going they stop it.</summary>
+    void UploadExisting()
     {
-        var count = Directory.Exists(_cfg.ReplayFolder) ? Directory.EnumerateFiles(_cfg.ReplayFolder, "*.replay").Count() : 0;
-        var ok = MessageBox.Show($"Upload all {count:N0} replays in your folder, including ones from before you set this up?\n\nDuplicates are skipped automatically. Only replays from the current game patch get the full analysis.",
-            "Backfill older replays", MessageBoxButtons.OKCancel, MessageBoxIcon.Question);
-        if (ok == DialogResult.OK) Scan(true);
+        if (_engine.Backfill is { Running: true }) { _engine.StopBackfill(); return; }
+        if (string.IsNullOrWhiteSpace(_cfg.Token)) { ShowSettings(); return; }
+
+        var folder = _cfg.ReplayFolder;
+        var count = CountReplays(folder);
+        var scan = new TaskDialogCommandLinkButton("Upload from my replay folder", $"{count:N0} replays in {folder}") { Enabled = count > 0 };
+        var pick = new TaskDialogCommandLinkButton("Choose another folder…", "For replays you moved or backed up");
+        var page = new TaskDialogPage
+        {
+            Caption = "HallaStats Desktop",
+            Heading = "Upload existing replays",
+            Text = "Replays already on HallaStats and empty files are skipped. New matches still go first, and you can stop any time. "
+                + "Only replays from the current game patch get the full analysis."
+                + (_cfg.Paused ? "\n\nUploads are paused: nothing is sent until you untick Pause uploads in the tray menu." : ""),
+            Buttons = { scan, pick, TaskDialogButton.Cancel },
+        };
+        var choice = _main is { IsDisposed: false, Visible: true } ? TaskDialog.ShowDialog(_main, page) : TaskDialog.ShowDialog(page);
+        if (choice == pick)
+        {
+            using var d = new FolderBrowserDialog { SelectedPath = folder, Description = "Folder with .replay files" };
+            if (d.ShowDialog() != DialogResult.OK) return;
+            folder = d.SelectedPath;
+        }
+        else if (choice != scan) return;
+
+        var n = _engine.ScanFolder(backfill: true, folder);
+        _engine.Refresh();
+        UpdateMenu();
+        if (n == 0) MessageBox.Show($"No replays to upload in {folder}.", "HallaStats Desktop", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
+
+    static int CountReplays(string folder) => Directory.Exists(folder) ? Directory.EnumerateFiles(folder, "*.replay").Count() : 0;
 
     void ShowSettings()
     {
@@ -507,8 +593,8 @@ sealed class TrayApp : ApplicationContext
                 RebindHotkeys();
                 _engine.Rewatch();
                 _engine.Refresh();
-                _ = RefreshMe();
                 UpdateMenu();
+                _ = ConfirmSetup();
             }
         };
         _settings.Show();

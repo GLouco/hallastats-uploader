@@ -81,6 +81,25 @@ sealed class ToastNotifier : IDisposable
         }
     }
 
+    /// <summary>The setup result, for when the main window isn't open. Clicking it opens the player's own replays.</summary>
+    public void ShowSetupResult(string title, string body, Action<string, string>? fallbackBalloon = null)
+    {
+        try
+        {
+            new ToastContentBuilder()
+                .AddArgument("action", "openMatch")
+                .AddArgument("path", "/matches?view=mine")
+                .AddText(title)
+                .AddText(body)
+                .Show();
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"setup toast failed, using tray balloon: {ex.Message}");
+            fallbackBalloon?.Invoke(title, body);
+        }
+    }
+
     public void ShowUpdateReady(string version, Action<string, string>? fallbackBalloon = null)
     {
         var title = $"HallaStats Desktop {version} Ready";
