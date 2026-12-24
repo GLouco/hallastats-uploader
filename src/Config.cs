@@ -62,6 +62,9 @@ public sealed class Config
         if (!string.IsNullOrEmpty(oneDrive)) yield return Path.Combine(oneDrive, "BrawlhallaReplays");
     }
 
+    /// <summary>HALLASTATS_UPLOADER_HOME is set: a test copy, kept apart from the installed app (see Installer.cs).</summary>
+    public static bool IsTestHome => !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("HALLASTATS_UPLOADER_HOME"));
+
     public static string Home
     {
         get

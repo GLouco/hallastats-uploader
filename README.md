@@ -31,7 +31,8 @@ timeline, Match Score, habits).
   Anti-Cheat.
 - **It never reads your Discord or Steam login.** The only credential it has is the HallaStats upload token you paste
   into it. That token can only upload replays to your HallaStats account; you can revoke it on the site at any time.
-- **It only talks to hallastats.app** (and the storage upload link the site hands it for each file).
+- **It only talks to hallastats.app** (and the storage upload link the site hands it for each file), and to GitHub to see
+  whether a newer version is out. That check sends nothing about you, and Settings can turn it off.
 - **Read the code yourself.** It's ~800 lines of C#:
   - [`src/Engine.cs`](src/Engine.cs): the folder watcher and the upload loop (which files are picked up, when, and what
     is sent).
@@ -102,6 +103,16 @@ cd hallastats-uploader
 .\build.ps1 -Small   # -> dist-small\HallaStats-Uploader.exe (~300 KB, needs the .NET 10 Desktop Runtime)
 ```
 
+### Updates
+
+The app looks at this repository's [latest release](https://github.com/GLouco/hallastats-uploader/releases/latest) 30
+seconds after it starts and every 6 hours ([`src/Updater.cs`](src/Updater.cs)); "Check for updates" in the tray menu does
+it right away. Nothing is downloaded until you press **Install & Restart**. The new exe goes to `%TEMP%` and has to match
+both `SHA256SUMS.txt` and the digest GitHub shows for it. If it doesn't, it is deleted and never run. If it does, it
+replaces the installed copy and starts again; your token, settings and upload history stay.
+
+`.\build.ps1` writes `dist\HallaStats-Uploader.exe` and its `SHA256SUMS.txt`. A release needs both files, under those names.
+
 ### Testing
 
 - `HallaStats-Uploader.exe --selftest 20` runs the watcher and uploader with no UI for 20 seconds and writes
@@ -111,7 +122,9 @@ cd hallastats-uploader
 - `--portable` (or `--no-install`) runs the exe where it is: no copy to `%LocalAppData%` and no automatic Start with
   Windows. Builds run from `bin\Debug` / `bin\Release` or under a debugger behave the same way.
 - Set the `HALLASTATS_UPLOADER_HOME` environment variable to use a different settings folder; `SiteUrl` in its
-  `config.json` can point the app at a local test server. The default is always `https://hallastats.app`.
+  `config.json` can point the app at a local test server. The default is always `https://hallastats.app`. Such a copy
+  installs into `app\` in that folder and leaves the real app and Start with Windows alone.
+- `tests\updater.py` runs the update from start to finish against a fake GitHub on this PC.
 
 ## License
 

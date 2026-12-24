@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Win32;
 
 namespace HallaStatsUploader;
@@ -14,11 +16,15 @@ namespace HallaStatsUploader;
 static class Installer
 {
     public const string InstalledFlag = "--installed-from-copy";
+    /// <summary>Passed by Updater.cs to the version it just downloaded: if that can't be installed, the old one starts again.</summary>
+    public const string UpdateFlag = "--update";
+    /// <summary>A test copy (HALLASTATS_UPLOADER_HOME) has its own names, so it never talks to or replaces the real app.</summary>
+    static readonly string Scope = Config.IsTestHome ? "." + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(Config.Home).ToLowerInvariant())))[..12] : "";
     /// <summary>Set by a newer copy that is about to replace this one: the tray app quits when it is signalled.</summary>
-    public const string QuitEventName = @"Local\HallaStatsUploader.Quit";
+    public static readonly string QuitEventName = @"Local\HallaStatsUploader.Quit" + Scope;
     /// <summary>Set when the user launches the exe again while it's already in the tray: brings MainForm to front.</summary>
-    public const string ShowEventName = @"Local\HallaStatsUploader.Show";
-    public const string MutexName = @"Local\HallaStatsUploader.Single";
+    public static readonly string ShowEventName = @"Local\HallaStatsUploader.Show" + Scope;
+    public static readonly string MutexName = @"Local\HallaStatsUploader.Single" + Scope;
 
     public static void SignalRunningInstanceToShow()
     {
@@ -33,7 +39,7 @@ static class Installer
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     const string RunName = "HallaStatsUploader";
 
-    public static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HallaStats");
+    public static string Dir => Config.IsTestHome ? Path.Combine(Config.Home, "app") : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HallaStats");
     public static string InstalledExe => Path.Combine(Dir, "HallaStatsUploader.exe");
 
     /// <summary>Portable / developer runs: no self-install and no automatic startup changes.</summary>
@@ -64,12 +70,19 @@ static class Installer
             CopyExe(self, InstalledExe);
             var psi = new ProcessStartInfo(InstalledExe) { UseShellExecute = false, WorkingDirectory = Dir };
             psi.ArgumentList.Add(InstalledFlag);
+            if (args.Contains("--minimized")) psi.ArgumentList.Add("--minimized");
             Process.Start(psi);
             Log.Write($"installed to {InstalledExe} from {self}; handed over");
             return true;
         }
         catch (Exception e)
         {
+            if (args.Contains(UpdateFlag) && File.Exists(InstalledExe))
+            {
+                // the old exe is only replaced in one move at the very end, so it is still whole
+                Log.Write($"update failed, starting the old version again: {e.Message}");
+                try { Process.Start(new ProcessStartInfo(InstalledExe) { UseShellExecute = false, WorkingDirectory = Dir }); return true; } catch { }
+            }
             Log.Write($"self-install failed, running from {self} instead: {e.Message}");
             return false;
         }
@@ -81,6 +94,7 @@ static class Installer
         if (MutexFree(0)) return;
         try { if (EventWaitHandle.TryOpenExisting(QuitEventName, out var ev)) using (ev) ev.Set(); } catch { }
         if (MutexFree(5000)) return;
+        if (Config.IsTestHome) throw new IOException("the running test copy didn't close");
         // v0.1.x doesn't listen for the quit signal: close it the hard way (it only watches a folder, nothing to lose)
         var me = Environment.ProcessId;
         foreach (var p in Process.GetProcessesByName("HallaStatsUploader").Concat(Process.GetProcessesByName("HallaStats-Uploader")))
@@ -148,6 +162,7 @@ static class Installer
     /// <summary>Writes (or fixes) the HKCU Run entry for the running exe, or removes it.</summary>
     public static void ApplyStartup(bool on)
     {
+        if (Config.IsTestHome) return;
         using var k = Registry.CurrentUser.CreateSubKey(RunKey);
         if (!on) { k.DeleteValue(RunName, throwOnMissingValue: false); return; }
         if (k.GetValue(RunName) as string == RunCommand) return;

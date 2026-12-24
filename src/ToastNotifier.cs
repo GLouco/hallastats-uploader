@@ -4,7 +4,7 @@ namespace HallaStatsUploader;
 
 /// <summary>
 /// Native Windows 10/11 interactive Toast Notifications (with automatic fallback to tray balloon tips).
-/// Clicking a post-match recap toast opens /match/{id} inside MainForm; clicking an update toast triggers restart.
+/// Clicking a post-match recap toast opens /match/{id} inside MainForm; clicking an update toast installs it and restarts.
 /// </summary>
 sealed class ToastNotifier : IDisposable
 {
@@ -100,10 +100,10 @@ sealed class ToastNotifier : IDisposable
         }
     }
 
-    public void ShowUpdateReady(string version, Action<string, string>? fallbackBalloon = null)
+    public void ShowUpdateAvailable(string version, Action<string, string>? fallbackBalloon = null)
     {
-        var title = $"HallaStats Desktop {version} Ready";
-        var body = "Verified with SHA-256. Click to install update and restart.";
+        var title = $"Update available ({version})";
+        var body = "Install the new HallaStats Desktop and restart it. Your token and settings stay.";
         try
         {
             new ToastContentBuilder()

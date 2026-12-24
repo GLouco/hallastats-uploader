@@ -51,22 +51,26 @@ sealed class TrayApp : ApplicationContext
     PodiumOverlayForm? _podium;
     SettingsForm? _settings;
     bool _quitting;
+    bool _checkingUpdate;
+    bool _installing;
+    readonly bool _portable;
 
     public TrayApp(bool minimized, bool portable = false, bool toastActivated = false)
     {
+        _portable = portable;
         _invoker.CreateControl();
         _ = _invoker.Handle;
 
         _engine = new Engine(() => _cfg, State.Load());
         _recaps = new RecapWatcher(_engine.Api);
-        _updater = new Updater(() => _cfg, _engine.Api);
+        _updater = new Updater(() => _cfg);
         _scout = new ScoutController(
             () => _cfg,
             _engine.Api,
             () => (_me?.Profile?.Name ?? _me?.User?.DisplayName, _me?.Profile?.Region, _me?.Profile?.Rating));
         _toasts = new ToastNotifier(
             onOpenPath: path => OnUi(() => ShowMain(path)),
-            onApplyUpdate: () => OnUi(ApplyUpdateNow));
+            onApplyUpdate: () => OnUi(() => _ = InstallUpdateAsync()));
 
         _pause.Checked = _cfg.Paused;
         var firstRun = !portable && Installer.InitAutostart(_cfg);
@@ -225,10 +229,12 @@ sealed class TrayApp : ApplicationContext
             _ = RefreshMe();
             _ = RefreshSessionForPodiumAsync();
         });
-        _updater.UpdateReady += ver => OnUi(() =>
+        _updater.UpdateFound += r => OnUi(() =>
         {
             UpdateMenu();
-            _toasts.ShowUpdateReady(ver, (t, b) => _icon.ShowBalloonTip(6000, t, b, ToolTipIcon.Info));
+            if (_main is { IsDisposed: false }) _main.ShowUpdate(r.Version);
+            if (_main is not { IsDisposed: false, Visible: true, WindowState: not FormWindowState.Minimized })
+                _toasts.ShowUpdateAvailable(r.Version, (t, b) => _icon.ShowBalloonTip(6000, t, b, ToolTipIcon.Info));
         });
 
         _engine.Start();
@@ -281,8 +287,10 @@ sealed class TrayApp : ApplicationContext
                 onOpenOverlay: ToggleHud,
                 onOpenCodex: () => ToggleOverlay("/combos?overlay=1"),
                 onOpenSettings: ShowSettings,
-                onUploadExisting: UploadExisting);
+                onUploadExisting: UploadExisting,
+                onInstallUpdate: () => _ = InstallUpdateAsync());
             UpdateMainStatus();
+            if (_updater.Available is { } r) _main.ShowUpdate(r.Version, busy: _installing);
         }
         return _main;
     }
@@ -478,9 +486,9 @@ sealed class TrayApp : ApplicationContext
                 : $"{_engine.State.UploadedCount:N0} uploaded from this PC";
         }
 
-        _updateItem.Text = _updater.HasReadyUpdate
-            ? $"Restart to update ({_updater.ReadyVersion})…"
-            : "Check for updates…";
+        _updateItem.Enabled = !_checkingUpdate && !_installing;
+        _updateItem.Text = _installing ? "Installing the update…" : _checkingUpdate ? "Checking for updates…"
+            : _updater.Available is { } up ? $"Update available ({up.Version}): Install && Restart" : "Check for updates";
 
         _icon.Icon = _badge.Get(_engine.Status);
         var tip = $"HallaStats Desktop · {_engine.StatusText}";
@@ -488,43 +496,48 @@ sealed class TrayApp : ApplicationContext
         UpdateMainStatus();
     }
 
+    /// <summary>The tray item: checks and says what it found, or installs an update that is already known.</summary>
     async Task CheckUpdatesManualAsync()
     {
-        if (_updater.HasReadyUpdate)
+        if (_updater.Available != null) { await InstallUpdateAsync(); return; }
+        _checkingUpdate = true;
+        UpdateMenu();
+        var res = await _updater.CheckAsync();
+        _checkingUpdate = false;
+        if (_quitting) return;
+        UpdateMenu();
+        if (res.Update is not { } r)
         {
-            ConfirmAndApplyUpdate();
+            MessageBox.Show(res.Message, "HallaStats Desktop · Updates", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-        _updateItem.Enabled = false;
-        _updateItem.Text = "Checking for updates…";
-        try
-        {
-            var res = await _updater.CheckAsync(userInitiated: true);
-            if (res.UpdateAvailable)
-                ConfirmAndApplyUpdate();
-            else
-                MessageBox.Show(res.Message, "HallaStats Desktop · Updates", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        }
-        finally
-        {
-            _updateItem.Enabled = true;
-            UpdateMenu();
-        }
+        var ok = MessageBox.Show($"HallaStats Desktop {r.Version} is available (you have v{Api.Version}).\n\nInstall it and restart now? Your token and settings stay.",
+            "Update available", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+        if (ok == DialogResult.Yes) await InstallUpdateAsync();
+        else if (_main is { IsDisposed: false }) _main.ShowUpdate(r.Version);
     }
 
-    void ConfirmAndApplyUpdate()
+    /// <summary>Install &amp; Restart, from the banner, the tray or the notification.</summary>
+    async Task InstallUpdateAsync()
     {
-        if (!_updater.HasReadyUpdate) return;
-        var ok = MessageBox.Show(
-            $"HallaStats Desktop {_updater.ReadyVersion} has been downloaded and verified (SHA-256).\n\nRestart now to install the update?",
-            "Update Ready", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
-        if (ok == DialogResult.Yes) ApplyUpdateNow();
-    }
-
-    void ApplyUpdateNow()
-    {
-        if (!_updater.ApplyPendingUpdate())
-            MessageBox.Show("Could not launch the update installer. Check log.txt for details.", "HallaStats Desktop");
+        if (_installing) return;
+        if (_updater.Available is not { } r) { await CheckUpdatesManualAsync(); return; } // an old notification
+        if (_portable) { OpenExternal(Updater.ReleasePage); return; } // it runs where the user put it, so they replace it
+        if (_engine.Backfill is { Running: true } && MessageBox.Show(
+            "Existing replays are still uploading. Installing the update stops that; you can start it again afterwards and it skips what is already uploaded.\n\nInstall now?",
+            "HallaStats Desktop · Updates", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        if (_installing || _quitting) return;
+        _installing = true;
+        UpdateMenu();
+        var visible = _main is { IsDisposed: false, Visible: true };
+        if (visible) _main!.ShowUpdate(r.Version, busy: true);
+        var problem = await _updater.InstallAsync(minimized: !visible);
+        if (_quitting) return;
+        _installing = false;
+        UpdateMenu();
+        if (problem == null) return;
+        if (_main is { IsDisposed: false, Visible: true }) _main.ShowUpdate(r.Version, problem);
+        else _icon.ShowBalloonTip(6000, "Update not installed", problem, ToolTipIcon.Warning);
     }
 
     void UploadLatest()

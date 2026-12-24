@@ -101,7 +101,7 @@ static class Program
         ApplicationConfiguration.Initialize();
         Directory.CreateDirectory(outDir);
         var folder = Path.GetTempPath();
-        using var form = new MainForm(() => new Config(), _ => { }, () => { }, () => { }, () => { }, () => { });
+        using var form = new MainForm(() => new Config(), _ => { }, () => { }, () => { }, () => { }, () => { }, () => { });
         form.ClientSize = new Size(1100, 560);
         form.Show();
         void Shot(string file)
@@ -118,6 +118,8 @@ static class Program
         Shot("setup_ok.png");
         form.UpdateWatching(folder, "[10.02] Brawlhaven (3) (24 Dec 14:32)", new BackfillProgress(212, 20, 12, 2));
         Shot("setup_bulk.png");
+        form.ShowUpdate("v9.9.9");
+        Shot("setup_update.png");
         form.UpdateStatus(Engine.Phase.Error, "Not connected: Token rejected", null);
         form.UpdateWatching(@"C:\Users\Someone\With A Very Long Folder Name\That Goes On\And On\And On\And On Again\BrawlhallaReplays", "[10.02] Brawlhaven (3) (24 Dec 14:32)", null);
         form.ShowBanner(false, "Not connected", "Token rejected. Check your token in Settings.");

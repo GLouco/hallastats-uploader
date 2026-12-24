@@ -212,13 +212,6 @@ public sealed class RecapResult
     [JsonPropertyName("topHabits")] public List<string> TopHabits { get; set; } = new();
     [JsonPropertyName("players")] public List<RecapPlayer> Players { get; set; } = new();
 }
-public sealed class LatestReleaseResult
-{
-    [JsonPropertyName("version")] public string Version { get; set; } = "";
-    [JsonPropertyName("assetUrl")] public string? AssetUrl { get; set; }
-    [JsonPropertyName("sha256")] public string? Sha256 { get; set; }
-    [JsonPropertyName("releaseUrl")] public string? ReleaseUrl { get; set; }
-}
 public sealed class ScoutLegend
 {
     [JsonPropertyName("id")] public int Id { get; set; }
@@ -379,14 +372,6 @@ public sealed class Api(Func<Config> config)
         return await Read<RecapResult>(res);
     }
 
-    public async Task<LatestReleaseResult> GetLatestReleaseAsync(CancellationToken ct = default)
-    {
-        var c = config();
-        using var req = new HttpRequestMessage(HttpMethod.Get, $"{c.Site}/api/uploader/latest");
-        using var res = await Http.SendAsync(req, ct);
-        return await Read<LatestReleaseResult>(res);
-    }
-
     public async Task<ScoutResult> ScoutAsync(
         IEnumerable<string> names,
         IEnumerable<string?>? legends = null,
@@ -427,12 +412,27 @@ public sealed class Api(Func<Config> config)
         return await Read<SessionResult>(res);
     }
 
-    public static async Task DownloadToFileAsync(string url, string destinationPath, CancellationToken ct = default)
+    /// <summary>A small public text file (GitHub's release JSON, SHA256SUMS.txt). No token is sent.</summary>
+    public static async Task<string> GetTextAsync(string url)
+    {
+        using var res = await Http.GetAsync(url);
+        if (!res.IsSuccessStatusCode) throw new ApiException($"HTTP {(int)res.StatusCode}", res.StatusCode);
+        return await res.Content.ReadAsStringAsync();
+    }
+
+    /// <summary>Stops as soon as more than <paramref name="size"/> bytes arrive. No token is sent.</summary>
+    public static async Task DownloadToFileAsync(string url, string destinationPath, long size, CancellationToken ct = default)
     {
         using var res = await DownloadHttp.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
         if (!res.IsSuccessStatusCode) throw new ApiException($"Download failed (HTTP {(int)res.StatusCode}).", res.StatusCode);
         await using var src = await res.Content.ReadAsStreamAsync(ct);
         await using var dst = new FileStream(destinationPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
-        await src.CopyToAsync(dst, ct);
+        var buf = new byte[81920];
+        long got = 0;
+        for (int n; (n = await src.ReadAsync(buf, ct)) > 0;)
+        {
+            if ((got += n) > size) throw new InvalidDataException("the download is bigger than the release says");
+            await dst.WriteAsync(buf.AsMemory(0, n), ct);
+        }
     }
 }

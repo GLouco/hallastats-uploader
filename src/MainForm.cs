@@ -21,6 +21,7 @@ sealed class MainForm : Form
     readonly Action _onOpenCodex;
     readonly Action _onOpenSettings;
     readonly Action _onUploadExisting;
+    readonly Action _onInstallUpdate;
 
     readonly Panel _bar;
     readonly Panel _statusDot;
@@ -29,6 +30,11 @@ sealed class MainForm : Form
     readonly Label _bannerTitle;
     readonly Label _bannerText;
     readonly System.Windows.Forms.Timer _bannerTimer;
+    readonly Panel _update;
+    readonly Label _updateTitle;
+    readonly Label _updateText;
+    readonly Button _btnInstall;
+    readonly Button _btnLater;
     readonly Panel _strip;
     readonly Label _stripLabel;
     readonly Button _btnExisting;
@@ -49,7 +55,8 @@ sealed class MainForm : Form
         Action onOpenOverlay,
         Action onOpenCodex,
         Action onOpenSettings,
-        Action onUploadExisting)
+        Action onUploadExisting,
+        Action onInstallUpdate)
     {
         _getConfig = getConfig;
         _onTokenReceived = onTokenReceived;
@@ -57,6 +64,7 @@ sealed class MainForm : Form
         _onOpenCodex = onOpenCodex;
         _onOpenSettings = onOpenSettings;
         _onUploadExisting = onUploadExisting;
+        _onInstallUpdate = onInstallUpdate;
         _pendingUrl = getConfig().Site + "/";
 
         Text = "HallaStats Desktop";
@@ -165,6 +173,22 @@ sealed class MainForm : Form
         _bannerTimer = new System.Windows.Forms.Timer { Interval = 20_000 };
         _bannerTimer.Tick += (_, _) => HideBanner();
 
+        // A newer version is out (Updater.cs). Stays until it is installed or put off.
+        _update = new Panel { Dock = DockStyle.Top, Height = 52, Visible = false, BackColor = Color.FromArgb(29, 78, 216) };
+        _updateTitle = new Label { AutoSize = true, UseMnemonic = false, ForeColor = Color.White, Font = new Font("Segoe UI", 10f, FontStyle.Bold), Location = new Point(12, 6), BackColor = Color.Transparent };
+        _updateText = new Label { AutoSize = false, UseMnemonic = false, AutoEllipsis = true, ForeColor = Color.White, Location = new Point(12, 28), Height = 20, BackColor = Color.Transparent };
+        _btnInstall = MakeBarButton("Install && Restart", "Download the new version, check it and restart");
+        _btnInstall.Click += (_, _) => _onInstallUpdate();
+        _btnLater = MakeBarButton("Later", "Hide this. The tray menu can still install it.");
+        _btnLater.Click += (_, _) => _update.Visible = false;
+        _update.Controls.AddRange([_btnInstall, _btnLater, _updateTitle, _updateText]);
+        _update.Layout += (_, _) =>
+        {
+            _btnLater.Location = new Point(_update.Width - _btnLater.Width - 12, (_update.Height - _btnLater.Height) / 2);
+            _btnInstall.Location = new Point(_btnLater.Left - _btnInstall.Width - 8, _btnLater.Top);
+            _updateText.Width = Math.Max(50, _btnInstall.Left - 24);
+        };
+
         // Always there: the watched folder, the last upload, and older-replay progress
         _strip = new Panel { Dock = DockStyle.Bottom, Height = 34, BackColor = BarBg };
         _strip.Paint += (_, e) =>
@@ -185,6 +209,7 @@ sealed class MainForm : Form
         Controls.Add(_hostPanel);
         Controls.Add(_strip);
         Controls.Add(_banner);
+        Controls.Add(_update);
         Controls.Add(_bar);
 
         // Dispose WebView2 after 10 min hidden in tray to return idle RAM to ~25-35 MB
@@ -259,6 +284,17 @@ sealed class MainForm : Form
         _banner.Visible = true;
         _bannerTimer.Stop();
         if (ok) _bannerTimer.Start();
+    }
+
+    /// <summary>"Update available" with its button. While it installs the buttons are off; a problem turns the text into it.</summary>
+    public void ShowUpdate(string version, string? problem = null, bool busy = false)
+    {
+        if (IsDisposed) return;
+        _updateTitle.Text = busy ? $"Installing {version}…" : $"Update available ({version})";
+        _updateText.Text = problem ?? (busy ? "Downloading and checking it. HallaStats Desktop restarts by itself." : "Takes a few seconds. Your token, settings and upload history stay.");
+        _stripTip.SetToolTip(_updateText, _updateText.Text);
+        _btnInstall.Enabled = _btnLater.Enabled = !busy;
+        _update.Visible = true;
     }
 
     void HideBanner()
