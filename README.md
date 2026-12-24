@@ -11,33 +11,37 @@ timeline, Match Score, habits).
 > memory from or touches Brawlhalla. It only wakes up for a split second after a match ends to upload the tiny `.replay`
 > file the game just saved.
 >
-> **100% open source and verifiable: not a virus, not a cheat.** Every line (~800 lines of C#) is right here, mainly
+> **100% open source and verifiable: not a virus, not a cheat.** Every line of C# is right here, mainly
 > [`src/Engine.cs`](src/Engine.cs) and [`src/Api.cs`](src/Api.cs). It has no access to your Discord or Steam login.
 > Every release exe is compiled by [GitHub Actions](.github/workflows/release.yml) from this source, with a
 > `SHA256SUMS.txt` and a signed build-provenance attestation you can check yourself.
 
-## What it does (and nothing else)
+## What it does
 
 - Watches **one folder**: your Brawlhalla replay folder (`%USERPROFILE%\BrawlhallaReplays` by default; you can pick
   another in Settings).
 - When the game finishes writing a new `.replay` file, it reads that file and uploads it to `https://hallastats.app`
   with your personal upload token.
 - Shows a tray icon with its status, your Elo and how many matches it has uploaded.
+- **From v1.0.0** it can also open HallaStats in its own window, show overlays on top of the game, and scout opponents:
+  while Brawlhalla is in front it looks at small parts of the screen to read the player names on the loading screen and
+  notice the result screen. The pictures stay in memory and are never saved or uploaded; the names are sent to
+  `https://hallastats.app` to look up their stats. Settings turns auto-scouting and the result panels off.
 
 ## Security & privacy
 
 - **It never touches the game.** It doesn't open, scan, hook, inject into or read the memory of `Brawlhalla.exe` (or any
-  other process). It only uses ordinary file APIs on `.replay` files in the replay folder, so it's safe alongside Easy
-  Anti-Cheat.
+  other process). It reads `.replay` files with ordinary file APIs, and the scouting in v1.0.0 only sees what is on your
+  screen, like a screenshot tool does.
 - **It never reads your Discord or Steam login.** The only credential it has is the HallaStats upload token you paste
   into it. That token can only upload replays to your HallaStats account; you can revoke it on the site at any time.
 - **It only talks to hallastats.app** (and the storage upload link the site hands it for each file), and to GitHub to see
   whether a newer version is out. That check sends nothing about you, and Settings can turn it off.
-- **Read the code yourself.** It's ~800 lines of C#:
+- **Read the code yourself.** The parts that matter most:
   - [`src/Engine.cs`](src/Engine.cs): the folder watcher and the upload loop (which files are picked up, when, and what
     is sent).
-  - [`src/Api.cs`](src/Api.cs): every network request the app makes (`/api/uploader/me`, `/preflight`, `/complete` and
-    the file upload).
+  - [`src/Api.cs`](src/Api.cs): every network request the app makes (`/api/uploader/me`, `/preflight`, `/complete`,
+    the file upload, the stats look-ups and the update check).
   - [`src/Config.cs`](src/Config.cs): what it saves on your PC (see below).
 - Every release exe is built by [GitHub Actions](.github/workflows/release.yml) from this source, with a
   `SHA256SUMS.txt` and a signed build-provenance attestation. To check a download:
