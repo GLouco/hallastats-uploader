@@ -25,6 +25,10 @@ static class Program
             return TestLastMatchRich(outDir);
         }
 
+        // --test-ui <outDir> [podium|scout|hud|windows|web|all]: every window with sample data, for before / after comparisons (VisualTests.cs)
+        var tui = Array.IndexOf(args, "--test-ui");
+        if (tui >= 0) return VisualTests.Run(args.Length > tui + 1 ? args[tui + 1] : Config.Home, args.Length > tui + 2 ? args[tui + 2] : "all");
+
         // --test-setup [outDir]: the main window's setup banner + status strip in each state (no web page, no network)
         var tsu = Array.IndexOf(args, "--test-setup");
         if (tsu >= 0) return TestSetup(args.Length > tsu + 1 ? args[tsu + 1] : Config.Home);
@@ -255,7 +259,7 @@ static class Program
                 TopHabits = ["Jumps after hitstun 61%", "Dodges away out of hitstun 49%"],
             },
         };
-        PortraitCache.PrefetchForPlayersAsync(sample2v2).GetAwaiter().GetResult();
+        Task.Run(() => PortraitCache.PrefetchForPlayersAsync(sample2v2)).GetAwaiter().GetResult(); // off the UI thread: a portrait that isn't cached yet would deadlock
 
         scout.PodiumDetected += (r, h) =>
         {
@@ -284,7 +288,7 @@ static class Program
             Stats = new RecapStats { DamageDealt = 625, DamageTaken = 318, Accuracy = 44.9, NeutralWinPct = 63.6, DmgPerOpening = 20.0, Kos = 3, Falls = 1 },
             TopHabits = ["Aerial-heavy (73% airborne)", "Dodged after hitstun 56%", "Dodged away out of hitstun 44%"],
         };
-        PortraitCache.PrefetchUrlsAsync([sampleRecap.LegendIconUrl]).GetAwaiter().GetResult();
+        Task.Run(() => PortraitCache.PrefetchUrlsAsync([sampleRecap.LegendIconUrl])).GetAwaiter().GetResult();
         podium.UpdateRecap(sampleRecap);
         scout.ExtendPodiumReadableWindow(ScoutController.PodiumRecapExtension, tRecap);
 
