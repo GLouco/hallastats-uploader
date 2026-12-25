@@ -128,7 +128,7 @@ static class VisualTests
         var api = new Api(() => cfg);
         using var scout = new ScoutController(() => cfg, api, () => ("GLouco", "EU", 2062), startTimer: false);
         var snap = new LastMatchSnapshot { Recap = Recap2v2(), Opponents = [Gold()], PendingMatchId = 13535, UpdatedAtUtc = DateTime.UtcNow };
-        using var hud = new TacticalHudForm(() => cfg, api, scout, () => snap, _ => { });
+        using var hud = new TacticalHudForm(() => cfg, api, scout, () => snap, _ => { }, () => { }, () => { });
         hud.Show();
         hud.ShowPlayersForTest([Gold()], "Last scouted 0m ago (1v1)");
         Shot(hud, "hud_live");
@@ -150,6 +150,8 @@ static class VisualTests
         hud.SelectTabForTest(2);
         Pump(600);
         Shot(hud, "hud_session_empty");
+        hud.SelectTabForTest(3);
+        Shot(hud, "hud_combos");
         hud.ForceClose();
     }
 
@@ -283,7 +285,7 @@ static class VisualTests
             var api = new Api(() => cfg);
             using var scout = new ScoutController(() => cfg, api, () => ("GLouco", "EU", 2062), startTimer: false);
             var snap = new LastMatchSnapshot { Recap = Recap2v2() };
-            using var hud = new TacticalHudForm(() => cfg, api, scout, () => snap, _ => { });
+            using var hud = new TacticalHudForm(() => cfg, api, scout, () => snap, _ => { }, () => { }, () => { });
             hud.Show();
             hud.SelectTabForTest(1);
             hud.Height = 420;
