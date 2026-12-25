@@ -17,8 +17,11 @@ static class VisualTests
     static string _out = "";
     static readonly Rectangle Vp1080 = new(0, 0, 1920, 1080);
 
-    public static int Run(string outDir, string group)
+    /// <summary>Options after the group: --scale 1.5 lays everything out as on a monitor with that scale.</summary>
+    public static int Run(string outDir, string group, string[] options)
     {
+        var scale = Array.IndexOf(options, "--scale");
+        if (scale >= 0 && scale + 1 < options.Length) OverlayTheme.TestScale = float.Parse(options[scale + 1], System.Globalization.CultureInfo.InvariantCulture);
         ApplicationConfiguration.Initialize();
         Directory.CreateDirectory(outDir);
         _out = outDir;
@@ -31,7 +34,14 @@ static class VisualTests
         if (Want("scout")) ScoutCards();
         if (Want("hud")) Hud();
         if (Want("windows")) Windows();
+        if (group == "checks") return Checks();
         if (group == "web") Web();
+        if (group == "offline") Broken("offline");
+        if (group == "nowebview")
+        {
+            Environment.SetEnvironmentVariable("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", Path.Combine(Config.Home, "no-webview2-here"));
+            Broken("nowebview");
+        }
         return 0;
     }
 
@@ -155,6 +165,11 @@ static class VisualTests
             main.UpdateWatching(folder, "[10.02] Brawlhaven (3) (24 Dec 14:32)", null);
             main.Show();
             Shot(main, "main_loading");
+            main.ShowUpdate("v1.0.1");
+            main.ShowBanner(false, "Replay folder not found", "HallaStats can't find BrawlhallaReplays. Open Settings and choose the folder.");
+            main.UpdateStatus(Engine.Phase.NoFolder, "Replay folder not found", null);
+            main.UpdateWatching(folder, null, new BackfillProgress(1240, 280, 30, 2));
+            Shot(main, "main_banners");
             main.ForceClose();
         }
         using (var ov = new OverlayForm(() => cfg, _ => { }, _ => { }))
@@ -168,6 +183,255 @@ static class VisualTests
             st.Show();
             Shot(st, "settings");
             st.Close();
+        }
+    }
+
+    // ---- behaviour ----
+    /// <summary>What a picture cannot show: fades, click-through, focus, the scrollbar thumb, and Settings by mouse and keyboard.</summary>
+    static int Checks()
+    {
+        var failed = 0;
+        var log = new StringBuilder();
+        void Check(string what, bool ok)
+        {
+            if (!ok) failed++;
+            log.AppendLine($"{(ok ? "ok  " : "FAIL")} {what}");
+        }
+
+        // another window has the focus, as the game would
+        using var game = new Form { Text = "stand-in for the game", StartPosition = FormStartPosition.Manual, Bounds = new Rectangle(40, 40, 500, 300) };
+        game.Show();
+        game.Activate();
+        Pump(200);
+        var focus = GetForegroundWindow();
+        log.AppendLine($"     The stand-in window has the focus: {focus == game.Handle}");
+
+        const int clickThrough = 0x8 | 0x20 | 0x80 | 0x80000 | 0x08000000;
+        using (var card = new ScoutCardForm())
+        {
+            card.ShowOpponents([Gold()], Vp1080, 30, "Alt+T");
+            Pump(40);
+            var early = card.Opacity;
+            Pump(300);
+            Check($"scout card fades in (opacity {early:0.00} then {card.Opacity:0.00})", early < 0.9 && card.Opacity > 0.95);
+            Check("scout card is click-through, a tool window and never activated", (GetWindowLong(card.Handle, -20) & clickThrough) == clickThrough);
+            Check("scout card does not take the focus", GetForegroundWindow() != card.Handle && !card.ContainsFocus);
+            card.Fader.FadeOut();
+            Pump(60);
+            var mid = card.Opacity;
+            Check($"scout card fades out (opacity {mid:0.00} after 60 ms, still on screen)", card.Visible && mid is > 0.05 and < 0.95);
+            card.ShowOpponents([Valhallan(), NonLatin()], Vp1080, 30, "Alt+T");
+            Pump(300);
+            Check("showing during the fade-out brings the card back", card.Visible && card.Opacity > 0.95 && !card.Fader.FadingOut);
+            card.Fader.FadeOut();
+            Pump(400);
+            Check("scout card is hidden after the fade", !card.Visible);
+            card.ForceClose();
+        }
+
+        using (var pod = new PodiumOverlayForm())
+        {
+            void Show() => pod.ShowForPodium(Vp1080, null, [Gold()], Session(), "Alt+T", Recap1v1());
+            Show();
+            Pump(300);
+            Check("podium wings are shown", pod.IsVisible && pod.WindowsForTest.All(w => w.Visible && w.Opacity > 0.95));
+            Check("podium wings are click-through", pod.WindowsForTest.All(w => (GetWindowLong(w.Handle, -20) & clickThrough) == clickThrough));
+            Check("podium wings do not take the focus", pod.WindowsForTest.All(w => GetForegroundWindow() != w.Handle && !w.ContainsFocus));
+            pod.Hide();
+            Check("Hide() removes the wings at once", !pod.IsOnScreen);
+            Show();
+            Pump(300);
+            pod.FadeOut();
+            Check("a fading podium no longer counts as visible", !pod.IsVisible && pod.IsOnScreen);
+            Pump(50);
+            pod.Hide();
+            Check("Hide() during a fade-out removes the wings at once", !pod.IsOnScreen);
+            Show();
+            Pump(50);
+            pod.Hide();
+            Pump(300);
+            Check("Hide() during a fade-in stays hidden", !pod.IsOnScreen);
+            Show();
+            Pump(300);
+            pod.FadeOut();
+            Pump(50);
+            Show();
+            Pump(400);
+            Check("showing during the fade-out brings the wings back", pod.IsVisible && pod.WindowsForTest.All(w => w.Opacity > 0.95));
+            pod.FadeOut();
+            Pump(50);
+            pod.UpdateRecap(Recap1v1());
+            Pump(400);
+            Check("a recap that arrives during the fade-out does not bring them back", !pod.IsOnScreen);
+        }
+
+        // the wings go at once for a new LOADING screen and fade when the podium just ends
+        {
+            var cfg = new Config();
+            using var scout = new ScoutController(() => cfg, new Api(() => cfg), () => (null, null, null), startTimer: false);
+            var kinds = new List<bool>();
+            scout.PodiumEnded += () => kinds.Add(scout.PodiumEndedByLoading);
+            var t = DateTime.UtcNow;
+            scout.CheckPodiumState(true, Vp1080, null, t, false);
+            scout.CheckPodiumState(false, Vp1080, null, t.AddSeconds(1), true);
+            scout.CheckPodiumState(true, Vp1080, null, t.AddSeconds(2), false);
+            for (var i = 0; i < 20; i++) scout.CheckPodiumState(false, Vp1080, null, t.AddSeconds(40 + i), false);
+            Check("the podium tells a new LOADING screen from an ordinary end", kinds is [true, false]);
+        }
+
+        // Tactical HUD: drag the scrollbar thumb
+        {
+            var cfg = new Config();
+            var api = new Api(() => cfg);
+            using var scout = new ScoutController(() => cfg, api, () => ("GLouco", "EU", 2062), startTimer: false);
+            var snap = new LastMatchSnapshot { Recap = Recap2v2() };
+            using var hud = new TacticalHudForm(() => cfg, api, scout, () => snap, _ => { }, () => { }, () => { });
+            hud.Show();
+            hud.SelectTabForTest(1);
+            hud.Height = 420;
+            Pump(150);
+            var sc = hud.ActiveScrollForTest;
+            var x = sc.ClientSize.Width - 4;
+            Check($"HUD scrolls when it is too low (range {sc.MaxScroll})", sc.MaxScroll > 50);
+            Shot(hud, "hud_scrolled_top");
+            Mouse(sc, 0x201, x, 10);
+            for (var y = 10; y <= sc.ClientSize.Height + 200; y += 12) Mouse(sc, 0x200, x, y);
+            Check("dragging the thumb to the bottom reaches the end", sc.ScrollOffset == sc.MaxScroll);
+            Shot(hud, "hud_scrolled_bottom");
+            for (var y = sc.ClientSize.Height; y >= -50; y -= 12) Mouse(sc, 0x200, x, y);
+            Check("dragging it back reaches the top", sc.ScrollOffset == 0);
+            Mouse(sc, 0x202, x, 10);
+            Mouse(sc, 0x200, x, 200);
+            Check("letting go ends the drag", sc.ScrollOffset == 0);
+            SendMessage(sc.Handle, 0x20A, unchecked((IntPtr)(-120 << 16)), IntPtr.Zero);
+            Check($"one wheel notch scrolls once ({sc.ScrollOffset} px)", sc.ScrollOffset is > 30 and < 90);
+            Check("HUD edges and corner resize, the middle does not", HitTest(hud, hud.Width - 3, hud.Height - 3) == 17 && HitTest(hud, 1, hud.Height / 2) == 10 && HitTest(hud, hud.Width / 2, hud.Height / 2) == 1);
+            hud.ForceClose();
+        }
+
+        // Settings: load, change with the keyboard, save, cancel
+        {
+            var cfg = new Config
+            {
+                Token = "hsu_before", ReplayFolder = Config.Home, HudHotkey = "Alt+T", ScoutHotkey = "Alt+S", CodexHotkey = "Alt+C",
+                AutoScoutEnabled = true, PodiumOverlayEnabled = false, ScoutAutoHideSeconds = 7, RecapNotifications = true, AutoUpdate = false, StartMinimized = true,
+            };
+            string State() => JsonSerializer.Serialize(new { cfg.Token, cfg.ReplayFolder, cfg.HudHotkey, cfg.ScoutHotkey, cfg.CodexHotkey, cfg.AutoScoutEnabled, cfg.PodiumOverlayEnabled, cfg.ScoutAutoHideSeconds, cfg.RecapNotifications, cfg.Notifications, cfg.AutoUpdate, cfg.StartMinimized });
+            cfg.Notifications = true;
+            var before = State();
+
+            SettingsForm Open(out Func<DialogResult?> closed)
+            {
+                var f = new SettingsForm(cfg, new Api(() => cfg));
+                DialogResult? how = null;
+                f.FormClosed += (_, _) => how = f.DialogResult;
+                closed = () => how;
+                f.Show();
+                f.Activate();
+                Pump(150);
+                return f;
+            }
+
+            var st = Open(out var closed);
+            var order = new List<string>();
+            var start = st.ActiveControl;
+            for (var i = 0; i < 40; i++)
+            {
+                Press(st, Keys.Tab);
+                Pump(15);
+                var c = Focused(st);
+                if (c == null || (order.Count > 0 && Name(c) == order[0])) break;
+                order.Add(Name(c));
+            }
+            log.AppendLine("     Tab order: " + string.Join(" > ", order));
+            Check($"Tab reaches every setting ({order.Count} stops)", order.Count == 18);
+            Press(st, Keys.Escape);
+            Pump(150);
+            Check("Esc closes without saving", closed() == DialogResult.Cancel && State() == before);
+
+            st = Open(out closed);
+            All<Button>(st).First(b => b.Text == "Save").PerformClick();
+            Pump(100);
+            Check("Save closes the window and keeps unchanged settings as they were", closed() == DialogResult.OK && State() == before);
+
+            st = Open(out closed);
+            foreach (var t in All<ToggleRow>(st)) { t.Focus(); Press(st, Keys.Space); Pump(20); }
+            var keys = All<HotkeyField>(st).ToList();
+            keys[0].Focus(); Press(st, Keys.Alt | Keys.H); Pump(20);
+            keys[1].Focus(); Press(st, Keys.Control | Keys.Shift | Keys.F5); Pump(20);
+            keys[2].Focus(); Press(st, Keys.Back); Pump(20);
+            var num = All<NumberStepper>(st).First();
+            num.Focus(); Press(st, Keys.D1); Press(st, Keys.D2); Press(st, Keys.Up); Pump(20);
+            var boxes = All<TextBox>(st).ToList();
+            boxes[0].Focus(); boxes[0].Text = " hsu_after "; Pump(20);
+            Shot(st, "settings_edited");
+            Press(st, Keys.Enter);
+            Pump(150);
+            Check("Enter saves", closed() == DialogResult.OK);
+            Check($"changed settings are saved: {State()}", cfg is
+            {
+                Token: "hsu_after", HudHotkey: "Alt+H", CodexHotkey: "", AutoScoutEnabled: false, PodiumOverlayEnabled: true, ScoutAutoHideSeconds: 13,
+                RecapNotifications: false, Notifications: false, AutoUpdate: true, StartMinimized: false,
+            } && cfg.ScoutHotkey == HotkeyManager.FormatKeys(Keys.Control | Keys.Shift | Keys.F5));
+        }
+
+        File.WriteAllText(Path.Combine(_out, "checks.txt"), log.ToString());
+        return failed == 0 ? 0 : 1;
+    }
+
+    /// <summary>A key press for our own window only: posted to the control with the focus, never typed into whatever is in front on this PC.</summary>
+    static void Press(Form f, Keys k)
+    {
+        if (Focused(f) is not { } c) return;
+        var state = new byte[256];
+        if (k.HasFlag(Keys.Shift)) state[0x10] = state[0xA0] = 0x80;
+        if (k.HasFlag(Keys.Control)) state[0x11] = state[0xA2] = 0x80;
+        if (k.HasFlag(Keys.Alt)) state[0x12] = state[0xA4] = 0x80;
+        SetKeyboardState(state);
+        var alt = k.HasFlag(Keys.Alt);
+        PostMessage(c.Handle, alt ? 0x104 : 0x100, (IntPtr)(int)(k & Keys.KeyCode), alt ? 0x20000001 : 1);
+        Application.DoEvents();
+        if (c.IsHandleCreated) PostMessage(c.Handle, alt ? 0x105 : 0x101, (IntPtr)(int)(k & Keys.KeyCode), unchecked((IntPtr)(int)(alt ? 0xE0000001 : 0xC0000001)));
+        Application.DoEvents();
+        SetKeyboardState(new byte[256]);
+    }
+
+    static Control? Focused(Control root) => All<Control>(root).FirstOrDefault(c => c.Focused);
+    static string Name(Control c) => string.IsNullOrEmpty(c.AccessibleName) ? c.Text : c.AccessibleName!;
+    static IEnumerable<T> All<T>(Control root) where T : Control =>
+        root.Controls.Cast<Control>().SelectMany(c => (c is T t ? [t] : Array.Empty<T>()).Concat(All<T>(c)));
+    static IntPtr Pack(int x, int y) => (y << 16) | (x & 0xFFFF);
+    static void Mouse(Control c, int msg, int x, int y) => SendMessage(c.Handle, msg, 1, Pack(x, y));
+    /// <summary>The hit test as Windows does it: the panel under the point first, then the form.</summary>
+    static int HitTest(Form f, int x, int y)
+    {
+        var p = f.PointToScreen(new Point(x, y));
+        for (Control? c = f.GetChildAtPoint(new Point(x, y), GetChildAtPointSkip.Invisible) ?? f; c != null; c = c.Parent)
+        {
+            var hit = (int)SendMessage(c.Handle, 0x84, 0, Pack(p.X, p.Y));
+            if (hit != -1) return hit;
+        }
+        return 0;
+    }
+
+    /// <summary>MainForm and OverlayForm when nothing answers at the site's address, or when WebView2 cannot start.</summary>
+    static void Broken(string name)
+    {
+        var cfg = new Config { Token = "", ReplayFolder = Config.Home, SiteUrl = "http://127.0.0.1:9" };
+        using (var main = new MainForm(() => cfg, _ => { }, () => { }, () => { }, () => { }, () => { }, () => { }))
+        {
+            main.ClientSize = new Size(1200, 720);
+            main.ShowAndNavigate("/");
+            Pump(6_000);
+            Shot(main, "main_" + name);
+            main.ForceClose();
+        }
+        using (var ov = new OverlayForm(() => cfg, _ => { }, _ => { }))
+        {
+            ov.ToggleForPath("/combos?overlay=1");
+            Pump(5_000);
+            Shot(ov, "overlay_" + name);
+            ov.ForceClose();
         }
     }
 
@@ -345,5 +609,10 @@ static class VisualTests
         public void Dispose() => _l.Close();
     }
 
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] state);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hWnd, int index);
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint flags);
 }

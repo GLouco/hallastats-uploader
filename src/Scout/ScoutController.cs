@@ -49,6 +49,8 @@ sealed class ScoutController : IDisposable
     public event Action<Rectangle, string?>? PodiumDetected;
     /// <summary>Fired when Brawlhalla leaves the podium screen (after grace + 4 misses) or immediately on a new LOADING screen.</summary>
     public event Action? PodiumEnded;
+    /// <summary>The podium ended because a new LOADING screen started: its overlay must go at once instead of fading out.</summary>
+    public bool PodiumEndedByLoading { get; private set; }
 
     public ScoutController(Func<Config> getConfig, Api api, Func<(string? Name, string? Region, int? Elo)> getSelf, bool startTimer = true)
     {
@@ -213,6 +215,7 @@ sealed class ScoutController : IDisposable
                 _podiumConsecutiveMisses = 0;
                 _podiumGraceUntilUtc = DateTime.MinValue;
                 Log.Write("podium: hidden immediately for new LOADING screen");
+                PodiumEndedByLoading = true;
                 PodiumEnded?.Invoke();
             }
             return;
@@ -248,6 +251,7 @@ sealed class ScoutController : IDisposable
             _podiumConsecutiveMisses = 0;
             _podiumGraceUntilUtc = DateTime.MinValue;
             Log.Write($"podium: ended after {PodiumMissThreshold} consecutive non-podium polls");
+            PodiumEndedByLoading = false;
             PodiumEnded?.Invoke();
         }
     }

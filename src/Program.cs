@@ -27,7 +27,7 @@ static class Program
 
         // --test-ui <outDir> [podium|scout|hud|windows|web|all]: every window with sample data, for before / after comparisons (VisualTests.cs)
         var tui = Array.IndexOf(args, "--test-ui");
-        if (tui >= 0) return VisualTests.Run(args.Length > tui + 1 ? args[tui + 1] : Config.Home, args.Length > tui + 2 ? args[tui + 2] : "all");
+        if (tui >= 0) return VisualTests.Run(args.Length > tui + 1 ? args[tui + 1] : Config.Home, args.Length > tui + 2 ? args[tui + 2] : "all", args);
 
         // --test-setup [outDir]: the main window's setup banner + status strip in each state (no web page, no network)
         var tsu = Array.IndexOf(args, "--test-setup");

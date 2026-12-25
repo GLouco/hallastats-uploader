@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using HallaStatsUploader.Scout;
 using Microsoft.Web.WebView2.WinForms;
 
 namespace HallaStatsUploader;
@@ -14,17 +15,15 @@ sealed class OverlayForm : Form
     const int WM_NCLBUTTONDOWN = 0x00A1;
     const int HTCAPTION = 0x0002;
 
-    static readonly Color BgDark = Color.FromArgb(8, 14, 28);
-    static readonly Color HeaderBg = Color.FromArgb(13, 22, 44);
-    static readonly Color BorderCol = Color.FromArgb(42, 72, 118);
-    static readonly Color TextMain = Color.FromArgb(236, 242, 255);
-    static readonly Color TextMuted = Color.FromArgb(150, 170, 206);
-
     readonly Func<Config> _getConfig;
     readonly Action<string> _onTokenReceived;
     readonly Action<string> _onPopOutToMain;
-    readonly Panel _hostPanel;
-    readonly Label _loading;
+    readonly BufferedPanel _header = new() { Dock = DockStyle.Top, BackColor = OverlayTheme.BgHeader, Cursor = Cursors.SizeAll };
+    readonly RoundedButton _popOut = new() { Text = "Full app" };
+    readonly RoundedButton _close = new() { Text = "×", TextPx = 18f, IsQuiet = true, AccessibleName = "Hide" };
+    readonly Panel _hostPanel = new() { Dock = DockStyle.Fill, BackColor = OverlayTheme.BgWindow };
+    readonly SplashPanel _splash;
+    readonly ToolTip _tips = new();
     readonly System.Windows.Forms.Timer _idleDisposeTimer;
 
     WebView2? _web;
@@ -44,75 +43,57 @@ sealed class OverlayForm : Form
         TopMost = true;
         ShowInTaskbar = false;
         KeyPreview = true;
-        BackColor = BgDark;
-        ForeColor = TextMain;
-        Font = new Font("Segoe UI", 9f);
-        Size = new Size(500, 760);
+        AutoScaleMode = AutoScaleMode.None;
+        BackColor = OverlayTheme.BgWindow;
+        ForeColor = OverlayTheme.TextPrimary;
+        Size = new Size(S(500), S(760));
         Opacity = 0.97;
-        Padding = new Padding(1); // crisp 1px outer frame
 
-        var header = new Panel
+        _header.MouseDown += DragStart;
+        _header.Paint += (_, e) =>
         {
-            Dock = DockStyle.Top,
-            Height = 30,
-            BackColor = HeaderBg,
-            Padding = new Padding(10, 0, 6, 0),
-            Cursor = Cursors.SizeAll,
+            var g = e.Graphics;
+            OverlayTheme.Prepare(g);
+            var s = OverlayTheme.Scale(this);
+            var brand = OverlayTheme.F(Face.DisplayBold, 17f, s);
+            var page = SameBasePath(_currentPath, "/combos") ? "Combo codex" : SameBasePath(_currentPath, "/queue") ? "Live queue" : "";
+            var x = 16f * s;
+            OverlayTheme.Text(g, "HALLASTATS", brand, OverlayTheme.AccentCyan, new RectangleF(x, 0, 120f * s, _header.Height));
+            x += OverlayTheme.Width(g, "HALLASTATS", brand) + 14f * s;
+            var f = OverlayTheme.F(Face.Semi, OverlayTheme.SizeBody, s);
+            if (page.Length > 0)
+            {
+                OverlayTheme.Text(g, page, f, OverlayTheme.TextPrimary, new RectangleF(x, 0, 160f * s, _header.Height));
+                x += OverlayTheme.Width(g, page, f) + 16f * s;
+            }
+            OverlayTheme.DrawKeycapHint(g, "Esc", "hide", x, _header.Height / 2f, s);
+            OverlayTheme.Line(g, 0, _header.Height - 1, _header.Width, _header.Height - 1);
         };
-        header.MouseDown += DragStart;
-
-        var title = new Label
-        {
-            Text = "HallaStats Overlay · Esc to close",
-            AutoSize = true,
-            ForeColor = TextMuted,
-            Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
-            Location = new Point(10, 7),
-            Cursor = Cursors.SizeAll,
-        };
-        title.MouseDown += DragStart;
-
-        var actions = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Right,
-            AutoSize = true,
-            WrapContents = false,
-            Padding = new Padding(0, 3, 0, 0),
-            BackColor = Color.Transparent,
-        };
-        var popOut = MakeHeaderBtn("↗", "Open in main window");
-        popOut.Click += (_, _) =>
+        _popOut.Click += (_, _) =>
         {
             var path = StripOverlayParam(_currentPath);
             HideAndRestoreFocus(restoreFocus: false);
             _onPopOutToMain(path);
         };
-        var closeBtn = MakeHeaderBtn("×", "Hide overlay (Esc)");
-        closeBtn.Click += (_, _) => HideAndRestoreFocus();
-        actions.Controls.Add(popOut);
-        actions.Controls.Add(closeBtn);
-
-        header.Controls.Add(actions);
-        header.Controls.Add(title);
-
-        _hostPanel = new Panel { Dock = DockStyle.Fill, BackColor = BgDark };
-        _loading = new Label
+        _close.Click += (_, _) => HideAndRestoreFocus();
+        _tips.SetToolTip(_popOut, "Open this page in the main window");
+        _tips.SetToolTip(_close, "Hide (Esc)");
+        _header.Controls.AddRange([_popOut, _close]);
+        _header.Layout += (_, _) =>
         {
-            Text = "Loading overlay…",
-            ForeColor = TextMuted,
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleCenter,
+            _close.Size = new Size(S(30), S(28));
+            _popOut.SizeToText(OverlayTheme.Scale(this), 28);
+            _close.Location = new Point(_header.Width - _close.Width - S(8), (_header.Height - _close.Height) / 2);
+            _popOut.Location = new Point(_close.Left - _popOut.Width - S(6), _close.Top);
         };
-        _hostPanel.Controls.Add(_loading);
+        _header.Height = S(44);
+
+        _splash = new SplashPanel(() => _ = EnsureAndNavigateAsync(WebHost.BuildUrl(_getConfig().Site, _currentPath)));
+        _splash.ShowLoading("Loading…");
+        _hostPanel.Controls.Add(_splash);
 
         Controls.Add(_hostPanel);
-        Controls.Add(header);
-
-        Paint += (_, e) =>
-        {
-            using var pen = new Pen(BorderCol, 1);
-            e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
-        };
+        Controls.Add(_header);
 
         _idleDisposeTimer = new System.Windows.Forms.Timer { Interval = 10 * 60_000 };
         _idleDisposeTimer.Tick += (_, _) =>
@@ -140,24 +121,20 @@ sealed class OverlayForm : Form
         }
     }
 
-    static Button MakeHeaderBtn(string text, string tip)
+    int S(float logical) => (int)Math.Round(logical * OverlayTheme.Scale(this));
+
+    protected override void OnHandleCreated(EventArgs e)
     {
-        var b = new Button
-        {
-            Text = text,
-            Size = new Size(24, 22),
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(24, 38, 68),
-            ForeColor = TextMain,
-            Cursor = Cursors.Hand,
-            Margin = new Padding(4, 0, 0, 0),
-            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
-            Padding = Padding.Empty,
-        };
-        b.FlatAppearance.BorderSize = 0;
-        b.FlatAppearance.MouseOverBackColor = Color.FromArgb(40, 62, 108);
-        new ToolTip().SetToolTip(b, tip);
-        return b;
+        base.OnHandleCreated(e);
+        OverlayTheme.ApplyRoundedWindow(Handle);
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        _header.Height = S(44);
+        _header.PerformLayout();
+        Invalidate(true);
     }
 
     void DragStart(object? sender, MouseEventArgs e)
@@ -187,6 +164,7 @@ sealed class OverlayForm : Form
 
         _idleDisposeTimer.Stop();
         _currentPath = overlayPath;
+        _header.Invalidate();
         if (!Visible) Show();
         TopMost = true;
         Activate();
@@ -224,7 +202,7 @@ sealed class OverlayForm : Form
         if (IsDisposed) return;
         if (_web != null && !_web.IsDisposed && _webReady && _web.CoreWebView2 != null)
         {
-            if (!string.Equals(_web.CoreWebView2.Source, url, StringComparison.OrdinalIgnoreCase))
+            if (_splash.Failed || !string.Equals(_web.CoreWebView2.Source, url, StringComparison.OrdinalIgnoreCase))
                 _web.CoreWebView2.Navigate(url);
             return;
         }
@@ -232,11 +210,11 @@ sealed class OverlayForm : Form
         _initializing = true;
         try
         {
-            _loading.Visible = true;
-            var w = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = BgDark };
+            _splash.ShowLoading("Loading…");
+            var w = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = OverlayTheme.BgWindow };
             _web = w;
             _hostPanel.Controls.Add(w);
-            w.BringToFront();
+            _splash.BringToFront();
 
             await WebHost.InitializeAsync(
                 w,
@@ -267,21 +245,23 @@ sealed class OverlayForm : Form
             {
                 try
                 {
-                    if (Uri.TryCreate(w.CoreWebView2.Source, UriKind.Absolute, out var u))
+                    if (Uri.TryCreate(w.CoreWebView2.Source, UriKind.Absolute, out var u) && (u.Scheme == "http" || u.Scheme == "https"))
+                    {
                         _currentPath = u.PathAndQuery;
+                        _header.Invalidate();
+                    }
                 }
                 catch { }
             };
 
             _webReady = true;
-            _loading.Visible = false;
+            WebHost.BindSplash(w.CoreWebView2, _splash);
             w.CoreWebView2.Navigate(url);
         }
         catch (Exception ex)
         {
             Log.Write($"OverlayForm WebView2 init failed: {ex.Message}");
-            _loading.Text = $"WebView2 error: {ex.Message}";
-            _loading.Visible = true;
+            WebHost.ShowStartFailure(_splash, ex);
             DisposeWebView();
         }
         finally
@@ -304,8 +284,8 @@ sealed class OverlayForm : Form
         }
         var screen = refHwnd != IntPtr.Zero ? Screen.FromHandle(refHwnd) : Screen.PrimaryScreen;
         var wa = (screen ?? Screen.PrimaryScreen)!.WorkingArea;
-        var w = Math.Min(500, wa.Width - 32);
-        var h = Math.Min(760, wa.Height - 48);
+        var w = Math.Min(S(500), wa.Width - 32);
+        var h = Math.Min(S(760), wa.Height - 48);
         Bounds = new Rectangle(wa.Right - w - 16, wa.Top + (wa.Height - h) / 2, w, h);
     }
 

@@ -35,6 +35,14 @@ static class PortraitCache
         return null;
     }
 
+    /// <summary>A portrait that an earlier match already brought to this PC, found by legend name. Never downloads.</summary>
+    public static string? KnownUrlFor(string? legend)
+    {
+        if (string.IsNullOrWhiteSpace(legend)) return null;
+        var name = string.Concat(legend.ToLowerInvariant().Replace('ö', 'o').Where(char.IsAsciiLetter));
+        return name.Length == 0 ? null : $"https://hallastats.app/legends/{name}.png";
+    }
+
     public static Task<Image?> GetOrDownloadAsync(string? iconUrl)
     {
         if (string.IsNullOrWhiteSpace(iconUrl)) return Task.FromResult<Image?>(null);

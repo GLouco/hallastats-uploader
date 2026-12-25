@@ -1,81 +1,209 @@
-using System.ComponentModel;
+using System.Collections.Concurrent;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.Runtime.InteropServices;
 
 namespace HallaStatsUploader.Scout;
 
+/// <summary>Typefaces of the design system. <see cref="Display"/> is the condensed face for numbers, tiers and results.</summary>
+enum Face { Text, Semi, Bold, Display, DisplayBold }
+
 /// <summary>
-/// Razor-sharp tactical esports frosted-obsidian design system for HallaStats Desktop (100% native Win32/DWM + GDI+, 0 WebView2).
-/// Layered obsidian-navy surfaces (#080C16 / #0D1322), 1px hairline rims (rgba 255,255,255,0.08),
-/// clipped 2px top accent hairline gradients + faint ambient corner glows, flat tactical controls, and Win11 DWMWCP_ROUND.
+/// The one place for the look of HallaStats Desktop: colours, type sizes, spacing, scaling and the drawing helpers that every
+/// native window shares (100% Win32/DWM + GDI+, no WebView2).
+/// Dark obsidian surfaces, 1px light rims, one brand accent (cyan). Green, red and gold only ever mean win, loss and "watch out".
 /// </summary>
 static class OverlayTheme
 {
+    const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
     const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
     const int DWMWA_BORDER_COLOR = 34;
-    const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+    const int DWMWA_CAPTION_COLOR = 35;
+    const int DWMWA_TEXT_COLOR = 36;
     const int DWMWCP_ROUND = 2;
 
-    // Frosted Obsidian Palette
-    public static readonly Color BgWindowTop = Color.FromArgb(9, 13, 24);         // #090D18
-    public static readonly Color BgWindow = Color.FromArgb(8, 12, 22);            // #080C16
-    public static readonly Color BgWindowBot = Color.FromArgb(6, 9, 18);          // #060912
-    public static readonly Color BgHeader = Color.FromArgb(10, 15, 27);           // #0A0F1B
-    public static readonly Color BgCardTop = Color.FromArgb(15, 22, 38);          // #0F1626
-    public static readonly Color BgCardMid = Color.FromArgb(12, 18, 32);          // #0C1220
-    public static readonly Color BgCardBot = Color.FromArgb(10, 14, 26);          // #0A0E1A
-    public static readonly Color BgInset = Color.FromArgb(9, 13, 24);             // #090D18
+    // ---- surfaces ----
+    public static readonly Color BgWindowTop = Color.FromArgb(17, 23, 36);
+    public static readonly Color BgWindow = Color.FromArgb(11, 15, 24);
+    public static readonly Color BgWindowBot = Color.FromArgb(9, 12, 20);
+    public static readonly Color BgHeader = Color.FromArgb(14, 19, 30);
+    public static readonly Color BgCardTop = Color.FromArgb(24, 32, 48);
+    public static readonly Color BgCardBot = Color.FromArgb(17, 23, 36);
+    public static readonly Color BgInset = Color.FromArgb(8, 11, 18);
+    public static readonly Color BgRaised = Color.FromArgb(32, 42, 62);
+    public static readonly Color BgRaisedHover = Color.FromArgb(43, 56, 81);
 
-    // Subtle Hairline Rims & Dividers (no harsh nested box soup)
-    public static readonly Color HairlineRim = Color.FromArgb(24, 255, 255, 255);     // rgba(255,255,255,0.09)
-    public static readonly Color HairlineDivider = Color.FromArgb(18, 255, 255, 255); // rgba(255,255,255,0.07)
-    public static readonly Color BorderSubtle = Color.FromArgb(28, 38, 60);           // #1C263C
-    public static readonly Color BorderBright = Color.FromArgb(42, 58, 88);           // #2A3A58
-    public static readonly Color InnerSheen = Color.FromArgb(26, 255, 255, 255);
-    public static readonly Color InkShadow = Color.FromArgb(4, 7, 14);
+    // ---- lines ----
+    public static readonly Color HairlineRim = Color.FromArgb(34, 255, 255, 255);
+    public static readonly Color HairlineDivider = Color.FromArgb(24, 255, 255, 255);
+    public static readonly Color BorderSubtle = Color.FromArgb(44, 56, 80);
+    public static readonly Color BorderBright = Color.FromArgb(70, 88, 122);
+    public static readonly Color Track = Color.FromArgb(30, 255, 255, 255);
 
-    // Typography Colors
-    public static readonly Color TextPrimary = Color.FromArgb(241, 245, 252);     // #F1F5FC
-    public static readonly Color TextMuted = Color.FromArgb(148, 163, 190);       // #94A3BE
-    public static readonly Color TextDim = Color.FromArgb(96, 112, 142);          // #60708E
+    // ---- text (contrast on BgCardTop: 15:1, 8:1, 5.3:1) ----
+    public static readonly Color TextPrimary = Color.FromArgb(245, 248, 253);
+    public static readonly Color TextMuted = Color.FromArgb(177, 190, 212);
+    public static readonly Color TextDim = Color.FromArgb(140, 155, 182);
+    public static readonly Color OnAccent = Color.FromArgb(5, 14, 24);
 
-    // Restrained Tactical Esports Accents
-    public static readonly Color AccentCyan = Color.FromArgb(34, 211, 238);       // #22D3EE
-    public static readonly Color AccentAqua = Color.FromArgb(45, 212, 191);       // #2DD4BF
-    public static readonly Color AccentGreen = Color.FromArgb(52, 211, 153);      // #34D399 (Victory / Mint)
-    public static readonly Color AccentGold = Color.FromArgb(245, 197, 84);       // #F5C554
-    public static readonly Color AccentAmber = Color.FromArgb(245, 185, 66);      // #F5B942
-    public static readonly Color AccentRed = Color.FromArgb(244, 96, 116);        // #F46074 (Defeat / Risk)
-    public static readonly Color AccentPurple = Color.FromArgb(186, 134, 252);    // #BA86FC
+    // ---- accents ----
+    public static readonly Color AccentCyan = Color.FromArgb(45, 212, 240);
+    public static readonly Color AccentGreen = Color.FromArgb(61, 220, 151);
+    public static readonly Color AccentGold = Color.FromArgb(247, 200, 90);
+    public static readonly Color AccentRed = Color.FromArgb(255, 102, 120);
+    public static readonly Color AccentPurple = Color.FromArgb(192, 148, 255);
 
+    // ---- shape and spacing (logical px) ----
+    public const float RadiusCard = 10f;
+    public const float RadiusControl = 6f;
+    public const float Pad = 16f;
+    public const float Gap = 10f;
+
+    // ---- type scale (logical px) ----
+    public const float SizeLabel = 11f;
+    public const float SizeSmall = 12f;
+    public const float SizeBody = 13f;
+    public const float SizeTitle = 18f;
+
+    // ---- scaling ----
+    /// <summary>Set by the test harness to lay every window out as if the monitor had this scale.</summary>
+    public static float? TestScale;
+
+    public static float Scale(Control c) => TestScale ?? (c.DeviceDpi > 0 ? c.DeviceDpi / 96f : 1f);
+
+    /// <summary>In-game overlays follow the size of the game, so they cover the same part of the picture at 720p and at 4K.</summary>
+    public static float GameScale(Rectangle viewport, float dpiScale)
+    {
+        var fit = viewport.Width / 1920f;
+        return Math.Clamp(Math.Max(fit, Math.Min(dpiScale, fit * 1.25f)), 0.85f, 3f);
+    }
+
+    // ---- fonts: in pixels, so text scales with the layout and not with the DPI of the first monitor ----
+    static readonly ConcurrentDictionary<(Face, int), Font> Fonts = new();
+    static readonly string FamSemi = Family("Segoe UI Semibold", "Segoe UI");
+    static readonly string FamDisplay = Family("Bahnschrift SemiCondensed", "Bahnschrift", "Segoe UI");
+    static readonly string FamDisplayBold = Family("Bahnschrift SemiBold SemiConden", "Bahnschrift SemiBold", "Bahnschrift", "Segoe UI");
+
+    static string Family(params string[] names)
+    {
+        foreach (var n in names)
+            try { using var f = new FontFamily(n); return n; } catch (ArgumentException) { }
+        return "Segoe UI";
+    }
+
+    /// <summary>A cached font: never dispose it.</summary>
+    public static Font F(Face face, float logicalPx, float s) => Fonts.GetOrAdd((face, (int)Math.Round(logicalPx * s * 4)), static k =>
+    {
+        var px = Math.Max(1f, k.Item2 / 4f);
+        return k.Item1 switch
+        {
+            Face.Text => new Font("Segoe UI", px, FontStyle.Regular, GraphicsUnit.Pixel),
+            Face.Semi => new Font(FamSemi, px, FontStyle.Regular, GraphicsUnit.Pixel),
+            Face.Bold => new Font("Segoe UI", px, FontStyle.Bold, GraphicsUnit.Pixel),
+            Face.Display => new Font(FamDisplay, px, FontStyle.Regular, GraphicsUnit.Pixel),
+            _ => new Font(FamDisplayBold, px, FamDisplayBold.Contains("SemiBold") ? FontStyle.Regular : FontStyle.Bold, GraphicsUnit.Pixel),
+        };
+    });
+
+    // ---- text ----
+    // GDI text (TextRenderer): GDI+ takes the rounding of hinted letters out of the spaces, so "48W 44L" would read "48W44L" at these sizes
+    const TextFormatFlags Line1 = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.PreserveGraphicsClipping;
+    const TextFormatFlags Wrapped = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.EndEllipsis | TextFormatFlags.PreserveGraphicsClipping;
+    static readonly Size Unbounded = new(int.MaxValue, int.MaxValue);
+
+    static TextFormatFlags Align(StringAlignment h, StringAlignment v) =>
+        h switch { StringAlignment.Center => TextFormatFlags.HorizontalCenter, StringAlignment.Far => TextFormatFlags.Right, _ => TextFormatFlags.Left }
+        | v switch { StringAlignment.Center => TextFormatFlags.VerticalCenter, StringAlignment.Far => TextFormatFlags.Bottom, _ => TextFormatFlags.Top };
+
+    static Rectangle Pixels(RectangleF r)
+    {
+        var (x, y) = ((int)MathF.Round(r.X), (int)MathF.Round(r.Y));
+        return new Rectangle(x, y, (int)MathF.Ceiling(r.Right - 0.01f) - x, (int)MathF.Round(r.Bottom) - y);
+    }
+
+    public static void Prepare(Graphics g)
+    {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+    }
+
+    /// <summary>One line of text inside a box, cut with an ellipsis when it does not fit.</summary>
+    public static void Text(Graphics g, string? text, Font font, Color color, RectangleF box,
+        StringAlignment h = StringAlignment.Near, StringAlignment v = StringAlignment.Center)
+    {
+        if (string.IsNullOrEmpty(text) || box.Width <= 1 || box.Height <= 1) return;
+        var r = Pixels(box);
+        // Bahnschrift sits low in its line: lift it so figures look centred next to the body font
+        if (v == StringAlignment.Center && font.Name.StartsWith("Bahnschrift", StringComparison.Ordinal)) r.Y -= (int)MathF.Round(font.Size * 0.06f);
+        TextRenderer.DrawText(g, text, font, r, color, Line1 | Align(h, v));
+    }
+
+    public static void Paragraph(Graphics g, string text, Font font, Color color, RectangleF box, StringAlignment h = StringAlignment.Near, StringAlignment v = StringAlignment.Near)
+    {
+        if (box.Width <= 1 || box.Height <= 1) return;
+        TextRenderer.DrawText(g, text, font, Pixels(box), color, Wrapped | Align(h, v));
+    }
+
+    public static float Width(Graphics g, string? text, Font font) =>
+        string.IsNullOrEmpty(text) ? 0 : TextRenderer.MeasureText(g, text, font, Unbounded, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width + 1f;
+
+    public static float ParagraphHeight(Graphics g, string text, Font font, float width) =>
+        TextRenderer.MeasureText(g, text, font, new Size((int)width, int.MaxValue), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl).Height;
+
+    [ThreadStatic] static Graphics? _measure;
+    /// <summary>For measuring outside of a paint.</summary>
+    public static Graphics MeasureGraphics
+    {
+        get
+        {
+            if (_measure == null)
+            {
+                _measure = Graphics.FromImage(new Bitmap(1, 1));
+                Prepare(_measure);
+            }
+            return _measure;
+        }
+    }
+
+    /// <summary>A setting: its name with a line of explanation below, centred in the height of the row.</summary>
+    public static void RowText(Graphics g, string title, string detail, float width, float height, float s)
+    {
+        Text(g, title, F(Face.Semi, SizeBody, s), TextPrimary, new RectangleF(0, height / 2f - 18f * s, width, 18f * s));
+        Text(g, detail, F(Face.Text, SizeSmall, s), TextDim, new RectangleF(0, height / 2f, width, 17f * s));
+    }
+
+    public static void DrawCenteredText(Graphics g, string text, Font font, Color color, RectangleF rect) =>
+        Text(g, text, font, color, rect, StringAlignment.Center);
+
+    // ---- windows ----
     public static void ApplyRoundedWindow(IntPtr hwnd, Color? borderColor = null)
     {
         if (hwnd == IntPtr.Zero) return;
-        try
-        {
-            var dark = 1;
-            DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
-            var pref = DWMWCP_ROUND;
-            DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, sizeof(int));
-            var c = borderColor ?? BorderSubtle;
-            var colorRef = (c.B << 16) | (c.G << 8) | c.R;
-            DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref colorRef, sizeof(int));
-        }
-        catch { }
+        Set(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, 1);
+        Set(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND);
+        Set(hwnd, DWMWA_BORDER_COLOR, ColorRef(borderColor ?? BorderSubtle));
     }
 
-    public static void FillWindowBackdrop(Graphics g, Rectangle bounds)
+    /// <summary>Dark title bar in the colour of the window. Windows 10 ignores the exact colours and keeps its own dark bar.</summary>
+    public static void ApplyDarkTitleBar(IntPtr hwnd)
     {
-        if (bounds.Width <= 0 || bounds.Height <= 0) return;
-        using var bg = new LinearGradientBrush(bounds, BgWindowTop, BgWindowBot, LinearGradientMode.Vertical);
-        g.FillRectangle(bg, bounds);
+        ApplyRoundedWindow(hwnd);
+        Set(hwnd, DWMWA_CAPTION_COLOR, ColorRef(BgHeader));
+        Set(hwnd, DWMWA_TEXT_COLOR, ColorRef(TextMuted));
     }
 
+    static int ColorRef(Color c) => (c.B << 16) | (c.G << 8) | c.R;
+
+    static void Set(IntPtr hwnd, int attr, int value)
+    {
+        try { DwmSetWindowAttribute(hwnd, attr, ref value, sizeof(int)); } catch { }
+    }
+
+    // ---- shapes ----
     public static GraphicsPath RoundedRect(RectangleF r, float radius)
     {
-        var clamped = Math.Max(0.5f, Math.Min(radius, Math.Min(r.Width, r.Height) / 2f));
-        var d = clamped * 2f;
+        var d = Math.Max(0.5f, Math.Min(radius, Math.Min(r.Width, r.Height) / 2f)) * 2f;
         var p = new GraphicsPath();
         p.AddArc(r.X, r.Y, d, d, 180, 90);
         p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
@@ -86,138 +214,202 @@ static class OverlayTheme
     }
 
     /// <summary>
-    /// Draws a frosted obsidian glass card with a clipped 2px top hairline gradient (0% -> 65% transparent),
-    /// faint ambient top-left corner glow, and crisp 1px subtle inner rim. Never clips thick borders on corners.
+    /// The whole surface of an in-game overlay: frosted dark glass with a soft light at the top left in the accent colour, a 2px accent
+    /// edge and an inner rim, so it stays apart from both bright and dark scenes.
     /// </summary>
-    public static void DrawObsidianCard(Graphics g, RectangleF r, float radius, Color accent, float glowAlpha = 26f)
+    public static void DrawGlassSurface(Graphics g, RectangleF r, Color accent, float s, float radius = 8f)
     {
-        using var path = RoundedRect(r, radius);
-        using (var bg = new LinearGradientBrush(r, BgCardTop, BgCardBot, LinearGradientMode.Vertical))
-            g.FillPath(bg, path);
-
-        g.SetClip(path);
-
-        // Faint ambient top-left corner glow
-        var glowW = Math.Min(r.Width * 0.72f, 260f);
-        var glowH = Math.Min(r.Height * 0.65f, 150f);
-        var glowR = new RectangleF(r.X - glowW * 0.25f, r.Y - glowH * 0.35f, glowW, glowH);
-        using (var gp = new GraphicsPath())
-        {
-            gp.AddEllipse(glowR);
-            using var pgb = new PathGradientBrush(gp)
-            {
-                CenterColor = Color.FromArgb((int)Math.Clamp(glowAlpha, 0, 60), accent),
-                SurroundColors = [Color.FromArgb(0, accent)],
-            };
-            g.FillPath(pgb, gp);
-        }
-
-        // Sleek 2px clipped top hairline gradient (accent -> transparent at 65% width)
-        var lineW = Math.Max(40f, r.Width * 0.65f);
-        var topLine = new RectangleF(r.X, r.Y, lineW, 2.2f);
-        using (var topGrad = new LinearGradientBrush(topLine, Color.FromArgb(220, accent), Color.FromArgb(0, accent), LinearGradientMode.Horizontal))
-            g.FillRectangle(topGrad, topLine);
-
-        g.ResetClip();
-
-        // Crisp 1px hairline rim
+        using (var bg = new LinearGradientBrush(new RectangleF(r.X, r.Y - 1, r.Width, r.Height + 2), BgWindowTop, BgWindowBot, LinearGradientMode.Vertical))
+            g.FillRectangle(bg, r);
+        Glow(g, r, new RectangleF(r.X - r.Width * 0.15f, r.Y - 90f * s, r.Width * 0.7f, 190f * s), accent, 34);
+        using (var edge = new LinearGradientBrush(new RectangleF(r.X - 1, r.Y, r.Width + 2, 2f * s), accent, Color.FromArgb(0, accent), LinearGradientMode.Horizontal))
+            g.FillRectangle(edge, r.X, r.Y, r.Width, 2f * s);
+        using var path = RoundedRect(new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1f, r.Height - 1f), radius * s);
         using var rim = new Pen(HairlineRim, 1f);
         g.DrawPath(rim, path);
     }
 
-    public static void FillRoundedCard(Graphics g, RectangleF r, float radius, Color top, Color bot, Color border, float borderW = 1f)
+    static void Glow(Graphics g, RectangleF clip, RectangleF ellipse, Color color, int alpha)
     {
-        using var path = RoundedRect(r, radius);
-        using var bg = new LinearGradientBrush(r, top, bot, LinearGradientMode.Vertical);
-        using var pen = new Pen(border, borderW);
-        g.FillPath(bg, path);
-        g.DrawPath(pen, path);
+        var state = g.Save();
+        g.SetClip(clip, CombineMode.Intersect);
+        using (var gp = new GraphicsPath())
+        {
+            gp.AddEllipse(ellipse);
+            using var b = new PathGradientBrush(gp) { CenterColor = Color.FromArgb(alpha, color), SurroundColors = [Color.FromArgb(0, color)] };
+            g.FillPath(b, gp);
+        }
+        g.Restore(state);
+    }
+
+    /// <summary>A card on a window. With an accent it gets a coloured left edge that says win, loss or tier.</summary>
+    public static void DrawCard(Graphics g, RectangleF r, float s, Color? accent = null, bool hover = false)
+    {
+        r = new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1f, r.Height - 1f);
+        using var path = RoundedRect(r, RadiusCard * s);
+        using (var bg = new LinearGradientBrush(new RectangleF(r.X, r.Y - 1, r.Width, r.Height + 2), hover ? BgRaised : BgCardTop, hover ? BgCardTop : BgCardBot, LinearGradientMode.Vertical))
+            g.FillPath(bg, path);
+        if (accent is Color a)
+        {
+            var state = g.Save();
+            g.SetClip(path, CombineMode.Intersect);
+            using (var b = new SolidBrush(a)) g.FillRectangle(b, r.X, r.Y, 3f * s, r.Height);
+            g.Restore(state);
+        }
+        using var rim = new Pen(hover ? Color.FromArgb(120, AccentCyan) : HairlineDivider, 1f);
+        g.DrawPath(rim, path);
     }
 
     public static void FillRoundedSolid(Graphics g, RectangleF r, float radius, Color fill, Color border, float borderW = 1f)
     {
         using var path = RoundedRect(r, radius);
-        using var b = new SolidBrush(fill);
+        using (var b = new SolidBrush(fill)) g.FillPath(b, path);
+        if (borderW <= 0f || border.A == 0) return;
         using var pen = new Pen(border, borderW);
-        g.FillPath(b, path);
-        if (borderW > 0f && border.A > 0) g.DrawPath(pen, path);
+        g.DrawPath(pen, path);
     }
 
-    public static void DrawCenteredText(Graphics g, string text, Font font, Color color, RectangleF rect)
+    /// <summary>Straight divider, exactly one pixel wide.</summary>
+    public static void Line(Graphics g, float x1, float y1, float x2, float y2)
     {
-        using var b = new SolidBrush(color);
-        using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
-        g.DrawString(text, font, b, rect, sf);
+        using var b = new SolidBrush(HairlineDivider);
+        if (x1 == x2) g.FillRectangle(b, MathF.Round(x1), y1, 1f, y2 - y1);
+        else g.FillRectangle(b, x1, MathF.Round(y1), x2 - x1, 1f);
     }
 
-    public static void DrawLegendAvatar(Graphics g, string? iconUrl, string? fallbackName, RectangleF rect, float radius, Color ringTop, Color ringBot, float ringW, Font initialsFont)
+    /// <summary>Thin progress bar, share 0..1.</summary>
+    public static void Bar(Graphics g, RectangleF r, double share, Color color)
+    {
+        FillRoundedSolid(g, r, r.Height / 2f, Track, Color.Transparent, 0f);
+        if (share <= 0) return;
+        FillRoundedSolid(g, new RectangleF(r.X, r.Y, Math.Max(r.Height, r.Width * (float)Math.Min(1, share)), r.Height), r.Height / 2f, color, Color.Transparent, 0f);
+    }
+
+    /// <summary>Bar for work without a known end. Paint it again every few frames.</summary>
+    public static void Sweep(Graphics g, RectangleF r)
+    {
+        FillRoundedSolid(g, r, r.Height / 2f, Track, Color.Transparent, 0f);
+        var seg = r.Width * 0.3f;
+        var t = Environment.TickCount64 % 1300 / 1300f;
+        var x = r.X - seg + (r.Width + seg) * (t * t * (3 - 2 * t));
+        var state = g.Save();
+        g.SetClip(r, CombineMode.Intersect);
+        FillRoundedSolid(g, new RectangleF(x, r.Y, seg, r.Height), r.Height / 2f, AccentCyan, Color.Transparent, 0f);
+        g.Restore(state);
+    }
+
+    // ---- small parts ----
+    /// <summary>Filled tag, e.g. OFF-MAIN. Returns its right edge.</summary>
+    public static float Tag(Graphics g, string text, float x, float y, float h, Color color, float s, bool alignRight = false)
+    {
+        var f = F(Face.Semi, SizeLabel, s);
+        var w = TagWidth(g, text, s);
+        var r = new RectangleF(alignRight ? x - w : x, y, w, h);
+        FillRoundedSolid(g, r, 4f * s, Color.FromArgb(38, color), Color.Transparent, 0f);
+        Text(g, text, f, color, r, StringAlignment.Center);
+        return r.Right;
+    }
+
+    public static float TagWidth(Graphics g, string text, float s) => Width(g, text, F(Face.Semi, SizeLabel, s)) + 14f * s;
+
+    /// <summary>Label above, value below: the building block of every stat strip.</summary>
+    public static void Stat(Graphics g, string label, string value, Color color, RectangleF r, float s, float valuePx = 18f, StringAlignment align = StringAlignment.Near)
+    {
+        Text(g, label, F(Face.Semi, SizeLabel, s), TextDim, new RectangleF(r.X, r.Y, r.Width, 15f * s), align);
+        Text(g, value, F(Face.DisplayBold, valuePx, s), color, new RectangleF(r.X, r.Y + 15f * s, r.Width, (valuePx + 6f) * s), align);
+    }
+
+    /// <summary>Habit row: what they do on the left, how often on the right.</summary>
+    public static void HabitRow(Graphics g, string raw, RectangleF r, float s)
+    {
+        var (text, pct) = SplitHabit(raw);
+        var dot = 5f * s;
+        using (var b = new SolidBrush(AccentGold)) g.FillEllipse(b, r.X, r.Y + (r.Height - dot) / 2f, dot, dot);
+        var f = F(Face.DisplayBold, 15f, s);
+        var pw = pct == null ? 0 : Width(g, pct, f);
+        if (pct != null) Text(g, pct, f, AccentGold, new RectangleF(r.Right - pw, r.Y, pw + 1, r.Height));
+        Text(g, text, F(Face.Text, SizeBody, s), TextPrimary, new RectangleF(r.X + 14f * s, r.Y, r.Width - 14f * s - pw - 8f * s, r.Height));
+    }
+
+    /// <summary>"Jumps on landing 64%" gives ("Jumps on landing", "64%").</summary>
+    public static (string Text, string? Pct) SplitHabit(string raw)
+    {
+        var t = FriendlyHabit(raw);
+        var i = t.LastIndexOf(' ');
+        return i > 0 && t.EndsWith('%') && i < t.Length - 2 && char.IsDigit(t[i + 1]) ? (t[..i], t[(i + 1)..]) : (t, null);
+    }
+
+    public static void DrawLegendAvatar(Graphics g, string? iconUrl, string? fallbackName, RectangleF rect, float radius, Color ring, float ringW, float s)
     {
         using var clip = RoundedRect(rect, radius);
+        using (var fb = new SolidBrush(BgRaised)) g.FillPath(fb, clip);
         var img = PortraitCache.TryGetCached(iconUrl);
         if (img != null)
         {
-            g.SetClip(clip);
+            var state = g.Save();
+            g.SetClip(clip, CombineMode.Intersect);
             g.DrawImage(img, rect);
-            g.ResetClip();
+            g.Restore(state);
         }
         else
         {
-            using var fb = new LinearGradientBrush(rect, Color.FromArgb(22, 32, 54), Color.FromArgb(12, 18, 32), LinearGradientMode.Vertical);
-            g.FillPath(fb, clip);
-            var clean = string.Concat((fallbackName ?? "?").Where(char.IsLetter));
-            var initials = (clean.Length >= 2 ? clean[..2] : clean.PadRight(2, '?')).ToUpperInvariant();
-            DrawCenteredText(g, initials, initialsFont, AccentCyan, rect);
+            var clean = string.Concat((fallbackName ?? "").Where(char.IsLetter));
+            Text(g, clean.Length == 0 ? "?" : clean[..Math.Min(2, clean.Length)].ToUpperInvariant(), F(Face.DisplayBold, rect.Height * 0.4f / s, s), TextMuted, rect, StringAlignment.Center);
         }
-
-        using var ringBrush = new LinearGradientBrush(rect, Color.FromArgb(200, ringTop), Color.FromArgb(120, ringBot), LinearGradientMode.ForwardDiagonal);
-        using var pen = new Pen(ringBrush, ringW);
+        using var pen = new Pen(ring, ringW);
         g.DrawPath(pen, clip);
     }
 
-    /// <summary>Draws an aspect-preserved embedded PNG icon (rank emblem or weapon) inside target box.</summary>
+    /// <summary>Picture inside a box, keeping its shape.</summary>
     public static void DrawIconFit(Graphics g, Image? img, RectangleF box)
     {
         if (img == null || box.Width <= 1 || box.Height <= 1) return;
         var ratio = Math.Min(box.Width / img.Width, box.Height / img.Height);
-        var w = img.Width * ratio;
-        var h = img.Height * ratio;
-        var dst = new RectangleF(box.X + (box.Width - w) / 2f, box.Y + (box.Height - h) / 2f, w, h);
-        g.DrawImage(img, dst);
+        var (w, h) = (img.Width * ratio, img.Height * ratio);
+        g.DrawImage(img, new RectangleF(box.X + (box.Width - w) / 2f, box.Y + (box.Height - h) / 2f, w, h));
     }
 
-    /// <summary>Draws a compact keycap chip (e.g. [ESC] Hide) and returns next X position.</summary>
-    public static float DrawKeycapHint(Graphics g, string keyText, string labelText, float x, float centerY, float s, Font keyFont, Font lblFont)
+    /// <summary>Draws the two weapons of a legend and returns the width used (0 when the legend is not known).</summary>
+    public static float DrawWeapons(Graphics g, string? legend, float right, float centerY, float size, float s, bool alignRight = true)
     {
-        var kw = g.MeasureString(keyText, keyFont).Width + 9f * s;
-        var kh = 15.5f * s;
-        var kr = new RectangleF(x, centerY - kh / 2f, kw, kh);
-        FillRoundedSolid(g, kr, 4f * s, Color.FromArgb(20, 255, 255, 255), Color.FromArgb(36, 255, 255, 255), 1f);
-        DrawCenteredText(g, keyText, keyFont, TextPrimary, kr);
-
-        var lx = kr.Right + 4.5f * s;
-        var lw = g.MeasureString(labelText, lblFont).Width;
-        using var lb = new SolidBrush(TextDim);
-        using var sf = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
-        g.DrawString(labelText, lblFont, lb, new RectangleF(lx, centerY - kh / 2f, lw + 4f * s, kh), sf);
-        return lx + lw + 10f * s;
+        var (a, b) = LegendWeapons.For(legend);
+        if (a == null) return 0;
+        var w = size * 2 + 3f * s;
+        var x = alignRight ? right - w : right;
+        DrawIconFit(g, AssetIcons.GetWeaponIcon(a), new RectangleF(x, centerY - size / 2f, size, size));
+        DrawIconFit(g, AssetIcons.GetWeaponIcon(b), new RectangleF(x + size + 3f * s, centerY - size / 2f, size, size));
+        return w;
     }
 
-    /// <summary>Draws a tiny muted green-dot EAC-SAFE pill aligned to the right edge.</summary>
-    public static void DrawEacSafePill(Graphics g, float right, float centerY, float s, Font font)
+    /// <summary>A key as it looks on a keyboard, then what it does. "Alt+T" gives two keys. Returns the next x.</summary>
+    public static float DrawKeycapHint(Graphics g, string keyText, string labelText, float x, float centerY, float s)
     {
-        var txt = "EAC-SAFE";
-        var tw = g.MeasureString(txt, font).Width;
-        var dot = 5f * s;
-        var pillW = dot + 5f * s + tw + 12f * s;
-        var pillH = 16f * s;
-        var pr = new RectangleF(right - pillW, centerY - pillH / 2f, pillW, pillH);
-        FillRoundedSolid(g, pr, pillH / 2f, Color.FromArgb(18, AccentGreen), Color.FromArgb(52, AccentGreen), 1f);
-        using (var db = new SolidBrush(AccentGreen))
-            g.FillEllipse(db, pr.X + 6f * s, centerY - dot / 2f, dot, dot);
-        using (var tb = new SolidBrush(Color.FromArgb(190, AccentGreen)))
-        using (var sf = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
-            g.DrawString(txt, font, tb, new RectangleF(pr.X + 6f * s + dot + 4f * s, pr.Y, tw + 4f * s, pr.Height), sf);
+        x = DrawKeys(g, keyText, x, centerY, 17f, s) + 6f * s;
+        if (labelText.Length == 0) return x;
+        var f = F(Face.Text, SizeSmall, s);
+        var w = Width(g, labelText, f);
+        Text(g, labelText, f, TextDim, new RectangleF(x, centerY - 10f * s, w + 2, 20f * s));
+        return x + w + 14f * s;
     }
+
+    public static float DrawKeys(Graphics g, string combo, float x, float centerY, float h, float s)
+    {
+        var f = F(Face.Semi, h * 0.62f, s);
+        foreach (var key in combo.Split('+', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            var w = Math.Max(h * s, Width(g, key, f) + h * 0.62f * s);
+            var r = new RectangleF(x, centerY - h * s / 2f, w, h * s);
+            FillRoundedSolid(g, r, 4f * s, BgRaisedHover, Color.FromArgb(46, 255, 255, 255));
+            Text(g, key, f, TextPrimary, r, StringAlignment.Center);
+            x = r.Right + 4f * s;
+        }
+        return x;
+    }
+
+    // ---- meaning of colours ----
+    public static Color WinrateColor(double wr) => wr >= 55 ? AccentGreen : wr >= 48 ? TextPrimary : AccentRed;
+
+    public static Color ResultColor(bool? won) => won switch { true => AccentGreen, false => AccentRed, null => AccentCyan };
 
     /// <summary>Converts raw habit strings into crisp, 1-second-readable tactical phrasings.</summary>
     public static string FriendlyHabit(string raw)
@@ -237,149 +429,4 @@ static class OverlayTheme
 
     [DllImport("dwmapi.dll")]
     static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
-}
-
-/// <summary>
-/// Flat tactical esports button & underline tab indicator (zero puffy Web-2.0 plastic bevels).
-/// </summary>
-sealed class RoundedButton : Control
-{
-    bool _hover;
-    bool _pressed;
-
-    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public Color FillColor { get; set; } = Color.FromArgb(14, 255, 255, 255);
-    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public Color HoverFillColor { get; set; } = Color.FromArgb(26, 255, 255, 255);
-    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public Color BorderColor { get; set; } = OverlayTheme.HairlineRim;
-    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public Color HoverBorderColor { get; set; } = Color.FromArgb(120, OverlayTheme.AccentCyan);
-    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public float CornerRadius { get; set; } = 7f;
-    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public bool IsTab { get; set; }
-    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public bool IsActiveTab { get; set; }
-    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public bool IsPrimary { get; set; }
-
-    public RoundedButton()
-    {
-        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
-        DoubleBuffered = true;
-        BackColor = Color.Transparent;
-        ForeColor = OverlayTheme.TextPrimary;
-        Cursor = Cursors.Hand;
-        Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
-    }
-
-    protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); _hover = true; Invalidate(); }
-    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); _hover = false; _pressed = false; Invalidate(); }
-    protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button == MouseButtons.Left) { _pressed = true; if (CanSelect) Select(); Invalidate(); } }
-    protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); _pressed = false; Invalidate(); }
-    protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
-    protected override void OnTextChanged(EventArgs e) { base.OnTextChanged(e); Invalidate(); }
-
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        var g = e.Graphics;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-
-        var s = DeviceDpi > 0 ? DeviceDpi / 96f : 1f;
-        var rect = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
-
-        if (IsTab)
-        {
-            if (_hover && !IsActiveTab)
-                OverlayTheme.FillRoundedSolid(g, new RectangleF(rect.X, rect.Y + 2f * s, rect.Width, rect.Height - 6f * s), 6f * s, Color.FromArgb(14, 255, 255, 255), Color.Transparent, 0f);
-
-            var fg = IsActiveTab ? OverlayTheme.TextPrimary : _hover ? Color.FromArgb(215, 226, 244) : OverlayTheme.TextMuted;
-            OverlayTheme.DrawCenteredText(g, Text, Font, fg, new RectangleF(rect.X, rect.Y, rect.Width, rect.Height - 2f * s));
-
-            if (IsActiveTab)
-            {
-                var indW = Math.Max(24f * s, rect.Width - 14f * s);
-                var indR = new RectangleF(rect.X + (rect.Width - indW) / 2f, rect.Bottom - 2.4f * s, indW, 2.4f * s);
-                using var ip = OverlayTheme.RoundedRect(indR, 1.2f * s);
-                using var ib = new SolidBrush(OverlayTheme.AccentCyan);
-                g.FillPath(ib, ip);
-            }
-            return;
-        }
-
-        if (IsPrimary)
-        {
-            var pFill = !Enabled
-                ? Color.FromArgb(45, OverlayTheme.AccentCyan)
-                : _pressed
-                    ? Color.FromArgb(22, 180, 206)
-                    : _hover
-                        ? Color.FromArgb(80, 228, 246)
-                        : OverlayTheme.AccentCyan;
-            OverlayTheme.FillRoundedSolid(g, rect, CornerRadius * s, pFill, Color.Transparent, 0f);
-            OverlayTheme.DrawCenteredText(g, Text, Font, Enabled ? Color.FromArgb(6, 14, 24) : OverlayTheme.TextDim, rect);
-            return;
-        }
-
-        var fill = !Enabled ? Color.FromArgb(8, 255, 255, 255) : _pressed ? Color.FromArgb(32, 255, 255, 255) : _hover ? HoverFillColor : FillColor;
-        var border = !Enabled ? OverlayTheme.HairlineDivider : _hover ? HoverBorderColor : BorderColor;
-        OverlayTheme.FillRoundedSolid(g, rect, CornerRadius * s, fill, border, 1f);
-        OverlayTheme.DrawCenteredText(g, Text, Font, Enabled ? ForeColor : OverlayTheme.TextDim, rect);
-    }
-}
-
-/// <summary>Flat frosted-obsidian search input with subtle hairline rim and crisp cyan focus ring.</summary>
-sealed class RoundedSearchBox : Panel
-{
-    readonly TextBox _tb;
-    bool _focused;
-
-    public TextBox InnerTextBox => _tb;
-
-    public RoundedSearchBox(string placeholder)
-    {
-        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-        DoubleBuffered = true;
-        BackColor = OverlayTheme.BgWindow;
-        Cursor = Cursors.IBeam;
-
-        _tb = new TextBox
-        {
-            BorderStyle = BorderStyle.None,
-            BackColor = OverlayTheme.BgCardMid,
-            ForeColor = OverlayTheme.TextPrimary,
-            PlaceholderText = placeholder,
-            Font = new Font("Segoe UI", 9.3f),
-        };
-        _tb.GotFocus += (_, _) => { _focused = true; Invalidate(); };
-        _tb.LostFocus += (_, _) => { _focused = false; Invalidate(); };
-        Controls.Add(_tb);
-
-        Click += (_, _) => _tb.Focus();
-        Resize += (_, _) => PositionInner();
-    }
-
-    void PositionInner()
-    {
-        var s = DeviceDpi > 0 ? DeviceDpi / 96f : 1f;
-        var padX = (int)Math.Round(10 * s);
-        var tbH = _tb.PreferredHeight;
-        _tb.Location = new Point(padX, Math.Max(4, (Height - tbH) / 2));
-        _tb.Width = Math.Max(40, Width - padX * 2);
-    }
-
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        var g = e.Graphics;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        var s = DeviceDpi > 0 ? DeviceDpi / 96f : 1f;
-        var r = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
-        OverlayTheme.FillRoundedSolid(
-            g, r, 7.5f * s,
-            OverlayTheme.BgCardMid,
-            _focused ? Color.FromArgb(190, OverlayTheme.AccentCyan) : OverlayTheme.HairlineRim,
-            _focused ? 1.2f : 1f);
-    }
 }

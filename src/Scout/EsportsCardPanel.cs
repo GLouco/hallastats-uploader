@@ -1,45 +1,327 @@
-using System.Drawing.Drawing2D;
-using System.Drawing.Text;
-
 namespace HallaStatsUploader.Scout;
 
 /// <summary>
-/// Razor-sharp tactical frosted-obsidian esports opponent card (100% native GDI+, 0 WebView2).
-/// Features real Brawlhalla rank tier emblems (Gold 4, Diamond, Valhallan, etc.), clipped 2px top accent hairline
-/// with ambient corner glow, accurate live-vs-main Legend PFP caption, flat hairline-divided Elo/WR strip,
-/// compact Top 3 Legends roster strips with micro WR bars, and crisp Replay Intel.
+/// One opponent, in reading order: rank emblem and name, Elo with tier and peak, what a win or loss is worth, the legend they are on
+/// (with its weapons), then their habits. Shared by the loading-screen card and the Tactical HUD (100% GDI+).
 /// </summary>
-sealed class EsportsCardPanel : Control
+static class OpponentCard
 {
-    static readonly Font FontName = new("Segoe UI", 12.2f, FontStyle.Bold);
-    static readonly Font FontNum = new("Cascadia Mono", 12.2f, FontStyle.Bold);
-    static readonly Font FontNumSm = new("Cascadia Mono", 9.6f, FontStyle.Bold);
-    static readonly Font FontStat = new("Segoe UI", 9.2f, FontStyle.Bold);
-    static readonly Font FontTier = new("Segoe UI", 8.6f, FontStyle.Bold);
-    static readonly Font FontPill = new("Segoe UI", 7.4f, FontStyle.Bold);
-    static readonly Font FontLabel = new("Segoe UI", 6.8f, FontStyle.Bold);
-    static readonly Font FontSub = new("Segoe UI", 8.0f, FontStyle.Regular);
-    static readonly Font FontHabit = new("Segoe UI", 8.1f, FontStyle.Bold);
-    static readonly Font FontAvatar = new("Segoe UI", 11.5f, FontStyle.Bold);
+    public readonly record struct Options(int IntelRows = 2, bool Profile = false, bool ProfileHover = false);
 
+    /// <summary>Draws the card content into <paramref name="r"/> (its height is ignored) and returns the height used. Without draw it only measures.</summary>
+    public static float Layout(Graphics g, ScoutPlayer p, RectangleF r, float s, Options o, bool draw, out RectangleF profileButton)
+    {
+        profileButton = RectangleF.Empty;
+        var y = r.Y;
+        var right = r.Right;
+
+        if (o.Profile && p.BrawlhallaId != null)
+        {
+            var w = OverlayTheme.Width(g, "Profile ↗", OverlayTheme.F(Face.Semi, OverlayTheme.SizeSmall, s)) + 20f * s;
+            profileButton = new RectangleF(r.Right - w, y, w, 24f * s);
+            if (draw)
+            {
+                OverlayTheme.FillRoundedSolid(g, profileButton, OverlayTheme.RadiusControl * s, o.ProfileHover ? OverlayTheme.BgRaisedHover : OverlayTheme.BgRaised, OverlayTheme.HairlineDivider);
+                OverlayTheme.Text(g, "Profile ↗", OverlayTheme.F(Face.Semi, OverlayTheme.SizeSmall, s), o.ProfileHover ? OverlayTheme.TextPrimary : OverlayTheme.TextMuted, profileButton, StringAlignment.Center);
+            }
+            right = profileButton.X - 10f * s;
+        }
+
+        if (!p.Found)
+        {
+            if (draw) DrawUnknown(g, p, new RectangleF(r.X, y, r.Width, 64f * s), right, s);
+            return 64f * s;
+        }
+
+        if (draw) DrawIdentity(g, p, new RectangleF(r.X, y, r.Width, 64f * s), right, s);
+        y += 64f * s;
+
+        var legends = Legends(p);
+        if (legends.Count > 0)
+        {
+            y += 12f * s;
+            if (draw) DrawLegends(g, p, legends, new RectangleF(r.X, y, r.Width, 46f * s), s);
+            y += 46f * s;
+        }
+
+        var intel = Intel(p);
+        if (intel.Count > 0)
+        {
+            y += 10f * s;
+            y += LayoutIntel(g, intel, new RectangleF(r.X, y, r.Width, 0), s, o.IntelRows, draw);
+        }
+        return y - r.Y;
+    }
+
+    public static string DisplayName(ScoutPlayer p) => string.IsNullOrWhiteSpace(p.Name) ? p.QueryName : p.Name!;
+
+    static void DrawIdentity(Graphics g, ScoutPlayer p, RectangleF r, float right, float s)
+    {
+        var x = r.X;
+        if (!string.IsNullOrWhiteSpace(p.Tier))
+        {
+            OverlayTheme.DrawIconFit(g, AssetIcons.GetTierIcon(p.Tier), new RectangleF(x, r.Y, 48f * s, r.Height));
+            x += 60f * s;
+        }
+
+        // name line: name, region, then tags from the right edge for as long as the name keeps its room
+        var nameFont = OverlayTheme.F(Face.Semi, OverlayTheme.SizeTitle, s);
+        var name = DisplayName(p) + (p.Ambiguous ? " ~" : "");
+        var nameW = OverlayTheme.Width(g, name, nameFont);
+        var region = (p.Region ?? "").Trim().ToUpperInvariant();
+        var regionFont = OverlayTheme.F(Face.Semi, OverlayTheme.SizeSmall, s);
+        var regionW = region.Length == 0 ? 0 : OverlayTheme.Width(g, region, regionFont) + 9f * s;
+        var keep = Math.Min(nameW, 170f * s) + regionW + 10f * s;
+        var tagRight = right;
+        foreach (var tag in Tags(p).Take(3))
+        {
+            var w = OverlayTheme.TagWidth(g, tag, s);
+            if (tagRight - w < x + keep) break;
+            OverlayTheme.Tag(g, tag, tagRight, r.Y + 2f * s, 19f * s, TagColor(tag), s, alignRight: true);
+            tagRight -= w + 6f * s;
+        }
+        nameW = Math.Min(nameW, tagRight - regionW - 6f * s - x);
+        OverlayTheme.Text(g, name, nameFont, OverlayTheme.TextPrimary, new RectangleF(x, r.Y - 1f * s, nameW + 1, 25f * s));
+        OverlayTheme.Text(g, region, regionFont, OverlayTheme.TextDim, new RectangleF(x + nameW + 9f * s, r.Y + 1f * s, regionW, 24f * s));
+
+        // stakes sit at the right edge: green for a win, red for a loss, solid red when there is far more to lose than to win
+        var stop = r.Right;
+        var line = new RectangleF(x, r.Y + 28f * s, r.Right - x, 36f * s);
+        if (p.PredictedElo is { } st)
+        {
+            var w = 54f * s;
+            stop -= w * 2 + 6f * s;
+            Stake(g, "WIN", $"+{st.WinGain}", OverlayTheme.AccentGreen, new RectangleF(stop, line.Y, w, line.Height), false, s);
+            Stake(g, "LOSS", $"−{st.LossDrop}", OverlayTheme.AccentRed, new RectangleF(stop + w + 6f * s, line.Y, w, line.Height), IsHighRisk(p), s);
+            stop -= 14f * s;
+        }
+
+        var (tier, _) = EsportsCardPanel.TierAccentColors(p.Tier);
+        if (p.Elo is int elo)
+        {
+            var f = OverlayTheme.F(Face.DisplayBold, 30f, s);
+            var w = OverlayTheme.Width(g, $"{elo:N0}", f);
+            OverlayTheme.Text(g, $"{elo:N0}", f, OverlayTheme.TextPrimary, new RectangleF(x, line.Y + 1f * s, w + 2, line.Height));
+            x += w + 12f * s;
+            Pair(g, string.IsNullOrWhiteSpace(p.Tier) ? "Elo" : p.Tier!.Trim(), tier, p.PeakElo is int pk and > 0 ? $"Peak {pk:N0}" : "", ref x, line, stop, s);
+        }
+        else
+            Pair(g, "Unranked", OverlayTheme.TextMuted, p.GamesPlayed is int gp and > 0 ? $"{gp:N0} games played" : "No ranked games this season", ref x, line, stop, s);
+
+        if (p.Winrate is double wr)
+            Pair(g, $"{wr:0.0}% wins", OverlayTheme.WinrateColor(wr), p.Wins is int wi && p.Losses is int lo ? $"{wi:N0}W {lo:N0}L" : "", ref x, line, stop, s);
+        if (p.Best2v2Elo is int two)
+            Pair(g, $"{two:N0}", OverlayTheme.AccentPurple, "2v2 Elo", ref x, line, stop, s);
+    }
+
+    /// <summary>Two short lines, one above the other. Left out when they do not fit.</summary>
+    static void Pair(Graphics g, string top, Color color, string bottom, ref float x, RectangleF line, float stop, float s)
+    {
+        var f1 = OverlayTheme.F(Face.Semi, OverlayTheme.SizeBody, s);
+        var f2 = OverlayTheme.F(Face.Text, OverlayTheme.SizeSmall, s);
+        var w = Math.Max(OverlayTheme.Width(g, top, f1), OverlayTheme.Width(g, bottom, f2)) + 2;
+        if (x + w > stop) return;
+        var one = bottom.Length == 0;
+        OverlayTheme.Text(g, top, f1, color, new RectangleF(x, line.Y + (one ? 8f : 1f) * s, w, 18f * s));
+        OverlayTheme.Text(g, bottom, f2, OverlayTheme.TextDim, new RectangleF(x, line.Y + 18f * s, w, 17f * s));
+        x += w + 20f * s;
+    }
+
+    static void Stake(Graphics g, string label, string value, Color color, RectangleF r, bool solid, float s)
+    {
+        OverlayTheme.FillRoundedSolid(g, r, OverlayTheme.RadiusControl * s, solid ? Color.FromArgb(190, 42, 62) : Color.FromArgb(34, color), solid ? Color.Transparent : Color.FromArgb(70, color));
+        OverlayTheme.Text(g, label, OverlayTheme.F(Face.Semi, 10f, s), solid ? Color.FromArgb(255, 226, 230) : OverlayTheme.TextMuted, new RectangleF(r.X, r.Y + 2.5f * s, r.Width, 12f * s), StringAlignment.Center);
+        OverlayTheme.Text(g, value, OverlayTheme.F(Face.DisplayBold, 19f, s), solid ? Color.White : color, new RectangleF(r.X, r.Y + 13f * s, r.Width, 22f * s), StringAlignment.Center);
+    }
+
+    static void DrawUnknown(Graphics g, ScoutPlayer p, RectangleF r, float right, float s)
+    {
+        var (icon, legend, _) = EsportsCardPanel.ResolvePrimaryLegend(p);
+        OverlayTheme.DrawLegendAvatar(g, icon, legend ?? p.QueryName, new RectangleF(r.X, r.Y + 6f * s, 52f * s, 52f * s), 8f * s, OverlayTheme.BorderBright, 1f, s);
+        var x = r.X + 66f * s;
+        if (!string.IsNullOrWhiteSpace(legend))
+        {
+            var f = OverlayTheme.F(Face.Semi, OverlayTheme.SizeSmall, s);
+            var w = OverlayTheme.Width(g, legend, f);
+            var wep = OverlayTheme.DrawWeapons(g, legend, right, r.Y + 18f * s, 18f * s, s);
+            var lx = right - wep - (wep > 0 ? 8f * s : 0) - w;
+            OverlayTheme.Text(g, legend, f, OverlayTheme.AccentCyan, new RectangleF(lx, r.Y + 6f * s, w + 1, 24f * s));
+            right = lx - 12f * s;
+        }
+        OverlayTheme.Text(g, DisplayName(p), OverlayTheme.F(Face.Semi, OverlayTheme.SizeTitle, s), OverlayTheme.TextPrimary, new RectangleF(x, r.Y + 6f * s, right - x, 25f * s));
+        OverlayTheme.Text(g, "New to HallaStats. Stats appear once this match is uploaded.", OverlayTheme.F(Face.Text, OverlayTheme.SizeSmall, s), OverlayTheme.TextMuted, new RectangleF(x, r.Y + 33f * s, r.Right - x, 20f * s));
+    }
+
+    // ---- legends ----
+    /// <summary>The legend they play now first, then their mains: three at most.</summary>
+    static List<ScoutLegend> Legends(ScoutPlayer p)
+    {
+        var list = p.TopLegends.Where(l => !string.IsNullOrWhiteSpace(l.Name)).ToList();
+        if (!string.IsNullOrWhiteSpace(p.CurrentLegend))
+        {
+            var cur = list.FirstOrDefault(l => IsCurrent(p, l)) ?? new ScoutLegend { Name = p.CurrentLegend!, IconUrl = p.CurrentLegendIconUrl };
+            list.Remove(cur);
+            list.Insert(0, cur);
+        }
+        return list.Take(3).ToList();
+    }
+
+    static bool IsCurrent(ScoutPlayer p, ScoutLegend l) => string.Equals(p.CurrentLegend, l.Name, StringComparison.OrdinalIgnoreCase);
+
+    static void DrawLegends(Graphics g, ScoutPlayer p, List<ScoutLegend> legends, RectangleF r, float s)
+    {
+        var gap = 8f * s;
+        var hasCurrent = IsCurrent(p, legends[0]);
+        // the legend in play gets more room than the others
+        var units = legends.Count + (hasCurrent && legends.Count > 1 ? 0.25f : 0f);
+        var unit = (r.Width - gap * (legends.Count - 1)) / units;
+        if (legends.Count == 1) unit = Math.Min(unit, 320f * s);
+        var x = r.X;
+        for (var i = 0; i < legends.Count; i++)
+        {
+            var w = i == 0 && hasCurrent && legends.Count > 1 ? unit * 1.25f : unit;
+            DrawLegend(g, legends[i], new RectangleF(x, r.Y, w, r.Height), i == 0 && hasCurrent, s);
+            x += w + gap;
+        }
+    }
+
+    public static void DrawLegend(Graphics g, ScoutLegend l, RectangleF r, bool current, float s)
+    {
+        OverlayTheme.FillRoundedSolid(g, new RectangleF(r.X + .5f, r.Y + .5f, r.Width - 1, r.Height - 1), OverlayTheme.RadiusControl * s,
+            current ? Color.FromArgb(30, OverlayTheme.AccentCyan) : Color.FromArgb(14, 255, 255, 255), current ? Color.FromArgb(130, OverlayTheme.AccentCyan) : OverlayTheme.HairlineDivider);
+        var size = r.Height - 12f * s;
+        var pic = new RectangleF(r.X + 6f * s, r.Y + 6f * s, size, size);
+        OverlayTheme.DrawLegendAvatar(g, l.IconUrl, l.Name, pic, 4f * s, OverlayTheme.HairlineRim, 1f, s);
+
+        var x = pic.Right + 9f * s;
+        var right = r.Right - 8f * s;
+        var line1 = new RectangleF(x, r.Y + 5f * s, right - x, 18f * s);
+        var line2 = new RectangleF(x, r.Y + 23f * s, right - x, 17f * s);
+        var nameFont = OverlayTheme.F(Face.Semi, OverlayTheme.SizeBody, s);
+        var sub = OverlayTheme.F(Face.Text, OverlayTheme.SizeSmall, s);
+
+        // weapons on the right when the name keeps its room
+        var wep = 15f * s;
+        var room = OverlayTheme.Width(g, l.Name, nameFont) + 6f * s;
+        if (line1.Width - wep * 2 - 3f * s >= Math.Min(room, 74f * s))
+            line1.Width -= OverlayTheme.DrawWeapons(g, l.Name, right, line1.Y + line1.Height / 2f, wep, s) + 4f * s;
+        OverlayTheme.Text(g, l.Name, nameFont, OverlayTheme.TextPrimary, line1);
+
+        if (current)
+        {
+            var w = OverlayTheme.Width(g, "Playing", OverlayTheme.F(Face.Semi, OverlayTheme.SizeSmall, s));
+            OverlayTheme.Text(g, "Playing", OverlayTheme.F(Face.Semi, OverlayTheme.SizeSmall, s), OverlayTheme.AccentCyan, line2);
+            line2 = new RectangleF(x + w + 8f * s, line2.Y, right - x - w - 8f * s, line2.Height);
+        }
+        var level = l.Level is int lv and > 0 ? $"Lv {lv}" : "";
+        var wr = l.Winrate is double v ? $"{v:0.0}%" : "";
+        var elo = l.Elo is int e and > 0 ? $"{e:N0}" : l.Winrate == null && l.Games is int n ? $"{n:N0} games" : "";
+        var (eloW, wrW, lvW) = (OverlayTheme.Width(g, elo, sub), OverlayTheme.Width(g, wr, sub), OverlayTheme.Width(g, level, sub));
+        var lx = line2.X;
+        if (elo.Length > 0 && lx + eloW + (wrW > 0 ? wrW + 8f * s : 0) <= right)
+        {
+            OverlayTheme.Text(g, elo, sub, OverlayTheme.TextMuted, new RectangleF(lx, line2.Y, eloW + 1, line2.Height));
+            lx += eloW + 8f * s;
+        }
+        if (wr.Length > 0 && lx + wrW <= right)
+        {
+            OverlayTheme.Text(g, wr, sub, OverlayTheme.WinrateColor(l.Winrate!.Value), new RectangleF(lx, line2.Y, wrW + 1, line2.Height));
+            lx += wrW + 8f * s;
+        }
+        if (level.Length > 0 && lx + lvW <= right)
+            OverlayTheme.Text(g, level, sub, OverlayTheme.TextDim, new RectangleF(right - lvW, line2.Y, lvW + 1, line2.Height));
+    }
+
+    // ---- replay intel ----
+    readonly record struct IntelItem(string Kind, string Text, string? Value, Color Color);
+
+    static List<IntelItem> Intel(ScoutPlayer p)
+    {
+        var list = new List<IntelItem>();
+        if (!string.IsNullOrWhiteSpace(p.AvgGrade))
+            list.Add(new("grade", p.AvgGrade!.Trim().ToUpperInvariant(),
+                (p.AvgScore is int sc ? $"{sc} avg" : "average") + (p.AnalyzedMatches > 0 ? $", {p.AnalyzedMatches} {(p.AnalyzedMatches == 1 ? "game" : "games")}" : ""), EsportsCardPanel.GradeColor(p.AvgGrade!)));
+        if (p.H2H is { } h)
+            list.Add(new("h2h", "You vs them", $"{h.Wins}–{h.Losses}", h.Wins >= h.Losses ? OverlayTheme.AccentGreen : OverlayTheme.AccentRed));
+        foreach (var raw in p.TopHabits.Where(t => !string.IsNullOrWhiteSpace(t)).Take(3))
+        {
+            var (text, pct) = OverlayTheme.SplitHabit(raw);
+            list.Add(new("habit", text, pct, OverlayTheme.AccentGold));
+        }
+        return list;
+    }
+
+    static float LayoutIntel(Graphics g, List<IntelItem> items, RectangleF r, float s, int maxRows, bool draw)
+    {
+        var text = OverlayTheme.F(Face.Text, OverlayTheme.SizeBody, s);
+        var num = OverlayTheme.F(Face.DisplayBold, 15f, s);
+        var rowH = 22f * s;
+        float x = r.X, y = r.Y;
+        var row = 1;
+        foreach (var it in items)
+        {
+            var valueFont = it.Kind == "grade" ? text : num;
+            var lead = it.Kind switch { "grade" => 26f * s, "habit" => 13f * s, _ => 0f };
+            var tw = it.Kind == "grade" ? 0 : OverlayTheme.Width(g, it.Text, text) + 1;
+            var vw = OverlayTheme.Width(g, it.Value, valueFont) + 1;
+            var w = Math.Min(r.Width, lead + tw + (tw > 0 && vw > 1 ? 6f * s : 0) + vw);
+            if (x > r.X && x + w > r.Right)
+            {
+                if (row >= maxRows) continue; // a shorter one further on may still fit this line
+                (x, row) = (r.X, row + 1);
+                y += rowH + 2f * s;
+            }
+            if (draw)
+            {
+                if (it.Kind == "grade")
+                {
+                    var b = new RectangleF(x, y + 1f * s, 20f * s, 20f * s);
+                    OverlayTheme.FillRoundedSolid(g, b, 4f * s, it.Color, Color.Transparent, 0);
+                    OverlayTheme.Text(g, it.Text, OverlayTheme.F(Face.DisplayBold, 15f, s), OverlayTheme.OnAccent, new RectangleF(b.X, b.Y + 0.5f * s, b.Width, b.Height), StringAlignment.Center);
+                }
+                else if (it.Kind == "habit")
+                    using (var b = new SolidBrush(it.Color)) g.FillEllipse(b, x, y + rowH / 2f - 2.5f * s, 5f * s, 5f * s);
+                if (tw > 0) OverlayTheme.Text(g, it.Text, text, OverlayTheme.TextPrimary, new RectangleF(x + lead, y, w - lead - vw, rowH));
+                OverlayTheme.Text(g, it.Value, valueFont, it.Kind == "grade" ? OverlayTheme.TextMuted : it.Color, new RectangleF(x + w - vw, y, vw + 1, rowH));
+            }
+            x += w + 20f * s;
+        }
+        return y + rowH - r.Y;
+    }
+
+    // ---- tags ----
+    static bool IsHighRisk(ScoutPlayer p) => p.Tags.Any(t => t.Trim().Equals("HIGH RISK", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The tags worth showing. HIGH RISK is already said by the solid red loss tile when the Elo change is known.</summary>
+    public static IEnumerable<string> Tags(ScoutPlayer p) =>
+        p.Tags.Where(t => !string.IsNullOrWhiteSpace(t) && !(p.PredictedElo != null && t.Trim().Equals("HIGH RISK", StringComparison.OrdinalIgnoreCase))).Select(t => t.Trim().ToUpperInvariant());
+
+    public static Color TagColor(string tag)
+    {
+        if (tag.Contains("OFF-MAIN")) return OverlayTheme.AccentGreen;
+        if (tag.Contains("ON MAIN")) return OverlayTheme.AccentGold;
+        if (tag.Contains("RISK") || tag.Contains("SMURF")) return OverlayTheme.AccentRed;
+        if (tag.Contains("CLIMB") || tag.Contains("STREAK")) return OverlayTheme.AccentCyan;
+        if (tag.Contains("PEAKED") || tag.Contains("2V2")) return OverlayTheme.AccentPurple;
+        return OverlayTheme.TextMuted;
+    }
+}
+
+/// <summary>The opponent card as a control, with a button to the player's page (Tactical HUD).</summary>
+sealed class EsportsCardPanel : Control, IReflow
+{
     readonly ScoutPlayer _p;
-    readonly bool _showInlineStakes;
     readonly Action<string>? _onOpenProfile;
-    RectangleF _profileBtnRect = RectangleF.Empty;
+    RectangleF _profile;
     bool _profileHover;
 
-    public EsportsCardPanel(ScoutPlayer player, int width, bool showInlineStakes, Action<string>? onOpenProfile = null)
+    public EsportsCardPanel(ScoutPlayer player, int width, Action<string>? onOpenProfile = null)
     {
-        _p = player;
-        _showInlineStakes = showInlineStakes;
-        _onOpenProfile = onOpenProfile;
-
+        (_p, _onOpenProfile) = (player, onOpenProfile);
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-        DoubleBuffered = true;
         BackColor = OverlayTheme.BgWindow;
-        Width = width;
-        Height = ComputeHeight(player, width, DpiScale);
-
+        AccessibleName = OpponentCard.DisplayName(player);
+        ReflowWidth(width);
         _ = PortraitCache.PrefetchForPlayersAsync([player], () =>
         {
             if (!IsDisposed && IsHandleCreated)
@@ -47,97 +329,26 @@ sealed class EsportsCardPanel : Control
         });
     }
 
-    float DpiScale => DeviceDpi > 0 ? DeviceDpi / 96f : 1f;
+    RectangleF Content(float s) => new(18f * s, 14f * s, Width - 34f * s, 0);
 
     public void ReflowWidth(int newWidth)
     {
-        if (newWidth < 300) return;
         Width = newWidth;
-        Height = ComputeHeight(_p, newWidth, DpiScale);
+        var s = OverlayTheme.Scale(this);
+        Height = (int)Math.Ceiling(OpponentCard.Layout(OverlayTheme.MeasureGraphics, _p, Content(s), s, Opts, false, out _profile) + 28f * s);
         Invalidate();
     }
 
-    public static (string? IconUrl, string? LegendName, bool IsCurrentMatch) ResolvePrimaryLegend(ScoutPlayer p)
-    {
-        if (!string.IsNullOrWhiteSpace(p.CurrentLegendIconUrl))
-            return (p.CurrentLegendIconUrl, p.CurrentLegend, true);
-        if (!string.IsNullOrWhiteSpace(p.CurrentLegend))
-        {
-            var hit = p.TopLegends.FirstOrDefault(l => string.Equals(l.Name, p.CurrentLegend, StringComparison.OrdinalIgnoreCase));
-            if (hit != null) return (hit.IconUrl, hit.Name, true);
-            return (null, p.CurrentLegend, true);
-        }
-        var first = p.TopLegends.FirstOrDefault();
-        if (first != null) return (first.IconUrl, first.Name, false);
-        return (null, null, false);
-    }
-
-    public static int ComputeHeight(ScoutPlayer p, int width, float s)
-    {
-        int Px(float logical) => (int)Math.Ceiling(logical * s);
-
-        if (!p.Found) return Px(76);
-
-        int y = Px(13);
-        y += Px(76); // Header + flat hairline-divided Elo/WR strip alongside 48x48 Legend PFP
-
-        if (p.TopLegends.Count > 0)
-            y += Px(56); // Compact Top 3 Legends roster strips with micro WR bars
-
-        var hasIntel = !string.IsNullOrWhiteSpace(p.AvgGrade) || p.H2H != null || p.TopHabits.Count > 0;
-        if (hasIntel)
-        {
-            var intelRows = MeasureIntelRows(p, width - Px(30), s);
-            y += Px(20) + intelRows * Px(25);
-        }
-
-        return y + Px(11);
-    }
-
-    static int MeasureIntelRows(ScoutPlayer p, int innerW, float s)
-    {
-        using var bmp = new Bitmap(1, 1);
-        using var g = Graphics.FromImage(bmp);
-        g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-
-        float x = 0;
-        int rows = 1;
-        float pad = 14f * s;
-        float gap = 6f * s;
-
-        void AddChip(string text, Font f)
-        {
-            var w = g.MeasureString(text, f).Width + pad;
-            if (x > 0 && x + w > innerW) { rows++; x = 0; }
-            x += w + gap;
-        }
-
-        if (!string.IsNullOrWhiteSpace(p.AvgGrade))
-        {
-            var gTxt = p.AvgScore is int sc
-                ? (p.AnalyzedMatches > 0 ? $"AVG {p.AvgGrade} ({sc}) · {p.AnalyzedMatches}g" : $"AVG {p.AvgGrade} ({sc})")
-                : $"AVG {p.AvgGrade}";
-            AddChip(gTxt, FontPill);
-        }
-        if (p.H2H != null)
-            AddChip($"H2H {p.H2H.Wins}W-{p.H2H.Losses}L", FontPill);
-        foreach (var h in p.TopHabits.Take(3))
-            AddChip(OverlayTheme.FriendlyHabit(h), FontHabit);
-
-        return Math.Min(4, rows);
-    }
+    OpponentCard.Options Opts => new(IntelRows: 4, Profile: _onOpenProfile != null, ProfileHover: _profileHover);
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        if (_onOpenProfile == null || _profileBtnRect.IsEmpty) return;
-        var hit = _profileBtnRect.Contains(e.Location);
-        if (hit != _profileHover)
-        {
-            _profileHover = hit;
-            Cursor = hit ? Cursors.Hand : Cursors.Default;
-            Invalidate();
-        }
+        var hit = _profile.Contains(e.Location);
+        if (hit == _profileHover) return;
+        _profileHover = hit;
+        Cursor = hit ? Cursors.Hand : Cursors.Default;
+        Invalidate();
     }
 
     protected override void OnMouseLeave(EventArgs e)
@@ -149,418 +360,49 @@ sealed class EsportsCardPanel : Control
     protected override void OnMouseClick(MouseEventArgs e)
     {
         base.OnMouseClick(e);
-        if (e.Button == MouseButtons.Left && _onOpenProfile != null && _p.BrawlhallaId is long pid && _profileBtnRect.Contains(e.Location))
-            _onOpenProfile($"/player/{pid}");
+        if (e.Button == MouseButtons.Left && _p.BrawlhallaId is long pid && _profile.Contains(e.Location)) _onOpenProfile?.Invoke($"/player/{pid}");
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        var g = e.Graphics;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-
-        var s = DpiScale;
-        var (tierTop, tierBot) = TierAccentColors(_p.Tier);
-        var bounds = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
-        OverlayTheme.DrawObsidianCard(g, bounds, 10f * s, tierTop, glowAlpha: 24f);
-
-        if (!_p.Found)
-        {
-            DrawNotFound(g, s);
-            return;
-        }
-
-        float left = 14f * s;
-        float right = Width - 14f * s;
-        float topY = 12f * s;
-
-        // ---- 48x48 ROUNDED LEGEND PFP WITH SUBTLE TIER RING ----
-        var pfpSize = 48f * s;
-        var pfpRect = new RectangleF(left, topY + 2f * s, pfpSize, pfpSize);
-        var (primaryIcon, primaryLegend, isCurrentMatch) = ResolvePrimaryLegend(_p);
-        OverlayTheme.DrawLegendAvatar(g, primaryIcon, primaryLegend ?? _p.Name, pfpRect, 9f * s, tierTop, tierBot, 1.8f * s, FontAvatar);
-
-        if (!string.IsNullOrWhiteSpace(primaryLegend))
-        {
-            var legLabel = isCurrentMatch ? primaryLegend! : $"Main · {primaryLegend}";
-            var legRect = new RectangleF(left - 3f * s, pfpRect.Bottom + 3f * s, pfpSize + 6f * s, 13f * s);
-            using var lb = new SolidBrush(isCurrentMatch ? OverlayTheme.AccentCyan : OverlayTheme.TextDim);
-            using var lsf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
-            g.DrawString(legLabel, FontLabel, lb, legRect, lsf);
-        }
-
-        float contentLeft = pfpRect.Right + 12f * s;
-        float y = topY;
-
-        // ---- ROW 1: NAME + [RANK TIER ICON] TIER + MUTED REGION + TACTICAL PILLS + PROFILE BTN ----
-        _profileBtnRect = RectangleF.Empty;
-        float rightLimit = right;
-        if (_onOpenProfile != null && _p.BrawlhallaId != null)
-        {
-            var btnW = 70f * s;
-            var btnH = 22f * s;
-            _profileBtnRect = new RectangleF(right - btnW, y + 1f * s, btnW, btnH);
-            OverlayTheme.FillRoundedSolid(
-                g, _profileBtnRect, 6f * s,
-                _profileHover ? Color.FromArgb(30, OverlayTheme.AccentCyan) : Color.FromArgb(14, 255, 255, 255),
-                _profileHover ? OverlayTheme.AccentCyan : OverlayTheme.HairlineRim, 1f);
-            OverlayTheme.DrawCenteredText(g, "Profile ↗", FontPill, _profileHover ? OverlayTheme.AccentCyan : OverlayTheme.TextMuted, _profileBtnRect);
-            rightLimit = _profileBtnRect.Left - 8f * s;
-        }
-
-        var displayName = string.IsNullOrWhiteSpace(_p.Name) ? _p.QueryName : _p.Name!;
-        if (_p.Ambiguous) displayName += " ~";
-        var nameSize = g.MeasureString(displayName, FontName);
-        var maxNameW = Math.Max(88f * s, rightLimit - contentLeft - 165f * s);
-        var nameRect = new RectangleF(contentLeft, y - 2f * s, Math.Min(nameSize.Width + 4f * s, maxNameW), 24f * s);
-        using (var nb = new SolidBrush(OverlayTheme.TextPrimary))
-            g.DrawString(displayName, FontName, nb, nameRect, new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap });
-
-        float px = nameRect.Right + 7f * s;
-
-        // Real Rank Tier Icon + Tier text (e.g. [Gold 4 emblem] Gold 4)
-        if (!string.IsNullOrWhiteSpace(_p.Tier))
-        {
-            var tierImg = AssetIcons.GetTierIcon(_p.Tier);
-            if (tierImg != null && px + 20f * s < rightLimit)
-            {
-                OverlayTheme.DrawIconFit(g, tierImg, new RectangleF(px, y + 1f * s, 18f * s, 20f * s));
-                px += 20f * s;
-            }
-            var tierTxt = _p.Tier!.Trim();
-            var tw = g.MeasureString(tierTxt, FontTier).Width;
-            if (px + tw < rightLimit)
-            {
-                using var tb = new SolidBrush(tierTop);
-                g.DrawString(tierTxt, FontTier, tb, px, y + 3.5f * s);
-                px += tw + 5f * s;
-            }
-        }
-
-        // Subtle muted region chip (e.g. EU)
-        if (!string.IsNullOrWhiteSpace(_p.Region))
-        {
-            var regTxt = _p.Region!.Trim().ToUpperInvariant();
-            px = DrawPill(g, regTxt, px, y + 2.5f * s, 18f * s, rightLimit, s, OverlayTheme.TextMuted, Color.FromArgb(16, 255, 255, 255), Color.Transparent);
-        }
-
-        // Tactical tags (clear Elo risk label: "-30 RISK" / "HIGH ELO RISK")
-        foreach (var rawTag in _p.Tags.Take(3))
-        {
-            var tag = FormatTagLabel(rawTag, _p.PredictedElo);
-            var (fg, bg, bd) = TagColors(tag);
-            px = DrawPill(g, tag, px, y + 2.5f * s, 18f * s, rightLimit, s, fg, bg, bd);
-        }
-
-        // ---- ROW 2: FLAT HAIRLINE-DIVIDED ELO / PEAK / WINRATE STRIP (NO NESTED BOX SOUP) ----
-        var stripY = topY + 28f * s;
-        var stripH = 40f * s;
-        using (var topRule = new Pen(OverlayTheme.HairlineDivider, 1f))
-            g.DrawLine(topRule, contentLeft, stripY, right, stripY);
-
-        float sx = contentLeft;
-        if (_p.Elo is int elo)
-        {
-            DrawStatLabel(g, "1V1 ELO", sx, stripY + 5f * s);
-            var eloStr = $"{elo:N0}";
-            using (var eb = new SolidBrush(OverlayTheme.TextPrimary))
-                g.DrawString(eloStr, FontNum, eb, sx, stripY + 17f * s);
-            sx += g.MeasureString(eloStr, FontNum).Width + 12f * s;
-
-            if (_p.PeakElo is int pk && pk > 0)
-            {
-                DrawVerticalDivider(g, sx - 6f * s, stripY + 8f * s, stripY + stripH - 4f * s);
-                DrawStatLabel(g, "PEAK", sx, stripY + 5f * s);
-                var pkStr = $"{pk:N0}";
-                using var pb = new SolidBrush(pk > elo ? OverlayTheme.AccentPurple : OverlayTheme.TextMuted);
-                g.DrawString(pkStr, FontNumSm, pb, sx, stripY + 19f * s);
-                sx += g.MeasureString(pkStr, FontNumSm).Width + 14f * s;
-            }
-        }
-        else
-        {
-            DrawStatLabel(g, "1V1 ELO", sx, stripY + 5f * s);
-            using var ub = new SolidBrush(OverlayTheme.TextMuted);
-            g.DrawString("Unranked", FontStat, ub, sx, stripY + 19f * s);
-            sx += 78f * s;
-        }
-
-        // Inline Ranked Elo Stakes (passive ScoutCardForm only)
-        if (_showInlineStakes && _p.PredictedElo is { } stakes)
-        {
-            DrawVerticalDivider(g, sx - 6f * s, stripY + 8f * s, stripY + stripH - 4f * s);
-            DrawStatLabel(g, "RANKED DELTA", sx, stripY + 5f * s);
-            var gainStr = $"+{stakes.WinGain}";
-            var dropStr = $"-{stakes.LossDrop}";
-            using (var gb = new SolidBrush(OverlayTheme.AccentGreen))
-                g.DrawString(gainStr, FontNumSm, gb, sx, stripY + 19f * s);
-            var gw = g.MeasureString(gainStr, FontNumSm).Width;
-            using (var sb = new SolidBrush(OverlayTheme.TextDim))
-                g.DrawString("/", FontSub, sb, sx + gw - 1f * s, stripY + 20f * s);
-            using (var db = new SolidBrush(OverlayTheme.AccentRed))
-                g.DrawString(dropStr, FontNumSm, db, sx + gw + 7f * s, stripY + 19f * s);
-            sx += gw + g.MeasureString(dropStr, FontNumSm).Width + 14f * s;
-        }
-
-        // Winrate + razor-thin 4px winrate bar + (W-L)
-        if (_p.Winrate is double wr)
-        {
-            DrawVerticalDivider(g, sx - 6f * s, stripY + 8f * s, stripY + stripH - 4f * s);
-            var wrColor = wr >= 58 ? OverlayTheme.AccentGreen : wr >= 48 ? OverlayTheme.AccentCyan : OverlayTheme.AccentRed;
-            var wlText = _p.Wins is int w && _p.Losses is int l ? $" ({w}W-{l}L)" : "";
-            DrawStatLabel(g, "WINRATE" + wlText, sx, stripY + 5f * s);
-            var wrStr = $"{wr:0.0}%";
-            using (var wb = new SolidBrush(wrColor))
-                g.DrawString(wrStr, FontNumSm, wb, sx, stripY + 19f * s);
-
-            var barX = sx + g.MeasureString(wrStr, FontNumSm).Width + 8f * s;
-            var reserve2v2 = _p.Best2v2Elo != null ? 86f * s : 6f * s;
-            var barW = Math.Clamp(right - barX - reserve2v2, 32f * s, 96f * s);
-            if (barW >= 26f * s)
-            {
-                var track = new RectangleF(barX, stripY + 25f * s, barW, 4f * s);
-                using var tp = OverlayTheme.RoundedRect(track, 2f * s);
-                using var tb = new SolidBrush(Color.FromArgb(24, 255, 255, 255));
-                g.FillPath(tb, tp);
-                var fillW = Math.Max(4f * s, barW * (float)Math.Clamp(wr / 100.0, 0.0, 1.0));
-                using var fp = OverlayTheme.RoundedRect(new RectangleF(track.X, track.Y, fillW, track.Height), 2f * s);
-                using var fb = new SolidBrush(wrColor);
-                g.FillPath(fb, fp);
-                sx = barX + barW + 8f * s;
-            }
-            else
-            {
-                sx += g.MeasureString(wrStr, FontNumSm).Width + 8f * s;
-            }
-        }
-
-        // Subtle 2v2 Elo chip on far right when available
-        if (_p.Best2v2Elo is int elo2 && right - sx >= 68f * s)
-        {
-            var pillW = 78f * s;
-            var pillR = new RectangleF(right - pillW, stripY + 14f * s, pillW, 20f * s);
-            OverlayTheme.FillRoundedSolid(g, pillR, 6f * s, Color.FromArgb(24, OverlayTheme.AccentPurple), Color.FromArgb(80, OverlayTheme.AccentPurple), 1f);
-            OverlayTheme.DrawCenteredText(g, $"2v2 {elo2:N0}", FontPill, OverlayTheme.AccentPurple, pillR);
-        }
-
-        y = topY + 76f * s;
-
-        // ---- ROW 3: COMPACT TOP 3 LEGENDS ROSTER STRIPS WITH MICRO WR BARS ----
-        if (_p.TopLegends.Count > 0)
-        {
-            var legs = _p.TopLegends.Take(3).ToList();
-            var gap = 7f * s;
-            var availW = right - left;
-            var chipW = (availW - gap * (legs.Count - 1)) / legs.Count;
-            var chipH = 48f * s;
-            var portSize = 28f * s;
-
-            for (var i = 0; i < legs.Count; i++)
-            {
-                var leg = legs[i];
-                var cx = left + i * (chipW + gap);
-                var chipR = new RectangleF(cx, y, chipW, chipH);
-                var isCurrent = !string.IsNullOrWhiteSpace(_p.CurrentLegend) &&
-                                string.Equals(_p.CurrentLegend, leg.Name, StringComparison.OrdinalIgnoreCase);
-
-                OverlayTheme.FillRoundedSolid(
-                    g, chipR, 8f * s,
-                    isCurrent ? Color.FromArgb(22, OverlayTheme.AccentCyan) : Color.FromArgb(10, 255, 255, 255),
-                    isCurrent ? Color.FromArgb(140, OverlayTheme.AccentCyan) : OverlayTheme.HairlineDivider, 1f);
-
-                var pRect = new RectangleF(cx + 8f * s, y + 7f * s, portSize, portSize);
-                OverlayTheme.DrawLegendAvatar(
-                    g, leg.IconUrl, leg.Name, pRect, 6f * s,
-                    isCurrent ? OverlayTheme.AccentCyan : Color.FromArgb(70, 255, 255, 255),
-                    isCurrent ? OverlayTheme.AccentGreen : Color.FromArgb(28, 255, 255, 255),
-                    isCurrent ? 1.5f * s : 1f, FontPill);
-
-                var tx = pRect.Right + 8f * s;
-                var tw = chipR.Right - tx - 8f * s;
-                if (tw > 24f * s)
-                {
-                    // Legend name + compact Lv badge on top line
-                    var lvTxt = leg.Level is int lv and > 0 ? $"Lv {lv}" : null;
-                    var lvW = lvTxt != null ? g.MeasureString(lvTxt, FontLabel).Width + 4f * s : 0f;
-                    using (var nb = new SolidBrush(isCurrent ? OverlayTheme.AccentCyan : OverlayTheme.TextPrimary))
-                        g.DrawString(leg.Name, FontStat, nb, new RectangleF(tx, y + 5f * s, Math.Max(28f, tw - lvW), 16f * s),
-                            new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap });
-
-                    if (lvTxt != null)
-                    {
-                        using var lvb = new SolidBrush(OverlayTheme.TextDim);
-                        using var rsf = new StringFormat { Alignment = StringAlignment.Far, FormatFlags = StringFormatFlags.NoWrap };
-                        g.DrawString(lvTxt, FontLabel, lvb, new RectangleF(tx, y + 7f * s, tw, 13f * s), rsf);
-                    }
-
-                    // Second line: Elo (if present) + WR%
-                    var subParts = new List<string>();
-                    if (leg.Elo is int le and > 0) subParts.Add($"{le:N0}");
-                    if (leg.Winrate is double lwr) subParts.Add($"{lwr:0.0}%");
-                    else if (leg.Games is int lg) subParts.Add($"{lg:N0}g");
-                    var subTxt = subParts.Count > 0 ? string.Join(" · ", subParts) : "Main";
-                    var wrCol = leg.Winrate is double wv ? (wv >= 55 ? OverlayTheme.AccentGreen : wv >= 48 ? OverlayTheme.TextMuted : OverlayTheme.AccentRed) : OverlayTheme.TextMuted;
-                    using (var sb = new SolidBrush(wrCol))
-                        g.DrawString(subTxt, FontSub, sb, new RectangleF(tx, y + 21f * s, tw, 15f * s),
-                            new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap });
-
-                    // Sleek micro WR bar along bottom of strip
-                    var barRect = new RectangleF(cx + 8f * s, chipR.Bottom - 6f * s, chipW - 16f * s, 2.5f * s);
-                    using (var tp = OverlayTheme.RoundedRect(barRect, 1.2f * s))
-                    using (var tb = new SolidBrush(Color.FromArgb(18, 255, 255, 255)))
-                        g.FillPath(tb, tp);
-                    if (leg.Winrate is double wbar and > 0)
-                    {
-                        var fw = Math.Max(4f * s, barRect.Width * (float)Math.Clamp(wbar / 100.0, 0.0, 1.0));
-                        using var fp = OverlayTheme.RoundedRect(new RectangleF(barRect.X, barRect.Y, fw, barRect.Height), 1.2f * s);
-                        using var fb = new SolidBrush(wbar >= 55 ? OverlayTheme.AccentGreen : wbar >= 48 ? OverlayTheme.AccentCyan : OverlayTheme.AccentRed);
-                        g.FillPath(fb, fp);
-                    }
-                }
-            }
-            y += 56f * s;
-        }
-
-        // ---- ROW 4: HALLASTATS REPLAY INTEL (AVG GRADE + H2H + FRIENDLY HABITS) ----
-        var hasIntel = !string.IsNullOrWhiteSpace(_p.AvgGrade) || _p.H2H != null || _p.TopHabits.Count > 0;
-        if (hasIntel)
-        {
-            DrawStatLabel(g, "REPLAY INTEL", left, y + 1f * s);
-            y += 15f * s;
-
-            float ix = left;
-            float iy = y;
-            float chipH = 21f * s;
-            float rowStep = 25f * s;
-
-            void WrapIfNeeded(float neededW)
-            {
-                if (ix > left && ix + neededW > right)
-                {
-                    ix = left;
-                    iy += rowStep;
-                }
-            }
-
-            if (!string.IsNullOrWhiteSpace(_p.AvgGrade))
-            {
-                var gCol = GradeColor(_p.AvgGrade!);
-                var gTxt = _p.AvgScore is int sc
-                    ? (_p.AnalyzedMatches > 0 ? $"AVG {_p.AvgGrade} ({sc}) · {_p.AnalyzedMatches}g" : $"AVG {_p.AvgGrade} ({sc})")
-                    : $"AVG {_p.AvgGrade}";
-                var w = g.MeasureString(gTxt, FontPill).Width + 14f * s;
-                WrapIfNeeded(w);
-                ix = DrawPill(g, gTxt, ix, iy, chipH, right, s, gCol, Color.FromArgb(26, gCol), Color.FromArgb(90, gCol));
-            }
-
-            if (_p.H2H != null)
-            {
-                var hCol = _p.H2H.Wins >= _p.H2H.Losses ? OverlayTheme.AccentGreen : OverlayTheme.AccentRed;
-                var hTxt = $"H2H {_p.H2H.Wins}W-{_p.H2H.Losses}L";
-                var w = g.MeasureString(hTxt, FontPill).Width + 14f * s;
-                WrapIfNeeded(w);
-                ix = DrawPill(g, hTxt, ix, iy, chipH, right, s, hCol, Color.FromArgb(22, hCol), Color.FromArgb(80, hCol));
-            }
-
-            foreach (var rawHabit in _p.TopHabits.Take(3))
-            {
-                var habit = OverlayTheme.FriendlyHabit(rawHabit);
-                var w = g.MeasureString(habit, FontHabit).Width + 14f * s;
-                WrapIfNeeded(w);
-                ix = DrawPill(g, habit, ix, iy, chipH, right, s, OverlayTheme.AccentGold, Color.FromArgb(20, OverlayTheme.AccentGold), Color.FromArgb(65, OverlayTheme.AccentGold), FontHabit);
-            }
-        }
+        OverlayTheme.Prepare(e.Graphics);
+        var s = OverlayTheme.Scale(this);
+        OverlayTheme.DrawCard(e.Graphics, new RectangleF(0, 0, Width, Height), s, TierAccentColors(_p.Tier).Top);
+        OpponentCard.Layout(e.Graphics, _p, Content(s), s, Opts, true, out _profile);
     }
 
-    void DrawNotFound(Graphics g, float s)
+    // ---- shared meaning ----
+    public static (string? IconUrl, string? LegendName, bool IsCurrentMatch) ResolvePrimaryLegend(ScoutPlayer p)
     {
-        float left = 14f * s;
-        float topY = 13f * s;
-        float textLeft = left;
-
-        var (iconUrl, legName, _) = ResolvePrimaryLegend(_p);
-        if (!string.IsNullOrWhiteSpace(iconUrl) || !string.IsNullOrWhiteSpace(legName))
+        if (!string.IsNullOrWhiteSpace(p.CurrentLegendIconUrl))
+            return (p.CurrentLegendIconUrl, p.CurrentLegend, true);
+        if (!string.IsNullOrWhiteSpace(p.CurrentLegend))
         {
-            var pfpRect = new RectangleF(left, topY, 46f * s, 46f * s);
-            OverlayTheme.DrawLegendAvatar(g, iconUrl, legName ?? _p.QueryName, pfpRect, 9f * s, OverlayTheme.AccentCyan, Color.FromArgb(60, 80, 120), 1.8f * s, FontAvatar);
-            textLeft = pfpRect.Right + 12f * s;
+            var hit = p.TopLegends.FirstOrDefault(l => string.Equals(l.Name, p.CurrentLegend, StringComparison.OrdinalIgnoreCase));
+            return hit != null ? (hit.IconUrl, hit.Name, true) : (null, p.CurrentLegend, true);
         }
-
-        using var nb = new SolidBrush(OverlayTheme.TextPrimary);
-        using var mb = new SolidBrush(OverlayTheme.TextMuted);
-        g.DrawString(_p.QueryName, FontName, nb, textLeft, topY + 1f * s);
-        if (!string.IsNullOrWhiteSpace(legName))
-        {
-            var nw = g.MeasureString(_p.QueryName, FontName).Width;
-            DrawPill(g, legName.ToUpperInvariant(), textLeft + nw + 8f * s, topY + 3f * s, 18f * s, Width - 14f * s, s,
-                OverlayTheme.AccentCyan, Color.FromArgb(22, OverlayTheme.AccentCyan), Color.FromArgb(80, OverlayTheme.AccentCyan));
-        }
-        g.DrawString("Not yet indexed on HallaStats — auto-upload indexes them after this match.", FontSub, mb, textLeft, topY + 26f * s);
-    }
-
-    public static string FormatTagLabel(string rawTag, ScoutPredictedElo? stakes)
-    {
-        if (string.Equals(rawTag.Trim(), "HIGH RISK", StringComparison.OrdinalIgnoreCase))
-            return stakes is { LossDrop: > 0 } s ? $"-{s.LossDrop} RISK" : "HIGH ELO RISK";
-        return rawTag;
-    }
-
-    static float DrawPill(Graphics g, string text, float x, float y, float h, float maxRight, float s, Color fg, Color bg, Color border, Font? font = null)
-    {
-        var f = font ?? FontPill;
-        var sz = g.MeasureString(text, f);
-        var w = sz.Width + 12f * s;
-        if (x + w > maxRight) return x;
-        var r = new RectangleF(x, y, w, h);
-        OverlayTheme.FillRoundedSolid(g, r, 5.5f * s, bg, border, border.A > 0 ? 1f : 0f);
-        OverlayTheme.DrawCenteredText(g, text, f, fg, r);
-        return x + w + 5f * s;
-    }
-
-    static void DrawStatLabel(Graphics g, string text, float x, float y)
-    {
-        using var b = new SolidBrush(OverlayTheme.TextDim);
-        g.DrawString(text, FontLabel, b, x, y);
-    }
-
-    static void DrawVerticalDivider(Graphics g, float x, float y1, float y2)
-    {
-        using var p = new Pen(OverlayTheme.HairlineDivider, 1f);
-        g.DrawLine(p, x, y1, x, y2);
+        return p.TopLegends.FirstOrDefault() is { } first ? (first.IconUrl, first.Name, false) : (null, null, false);
     }
 
     public static (Color Top, Color Bot) TierAccentColors(string? tier)
     {
         var t = (tier ?? "").ToLowerInvariant();
-        if (t.Contains("valhallan")) return (Color.FromArgb(233, 178, 255), Color.FromArgb(168, 85, 247));
-        if (t.Contains("diamond")) return (Color.FromArgb(56, 189, 248), Color.FromArgb(34, 211, 238));
-        if (t.Contains("platinum")) return (Color.FromArgb(45, 212, 191), Color.FromArgb(20, 184, 166));
-        if (t.Contains("gold")) return (Color.FromArgb(245, 197, 84), Color.FromArgb(217, 145, 26));
-        if (t.Contains("silver")) return (Color.FromArgb(203, 213, 225), Color.FromArgb(148, 163, 184));
-        if (t.Contains("bronze")) return (Color.FromArgb(224, 153, 90), Color.FromArgb(166, 98, 46));
-        return (Color.FromArgb(116, 132, 160), Color.FromArgb(74, 88, 114));
+        if (t.Contains("valhallan")) return (Color.FromArgb(222, 170, 255), Color.FromArgb(168, 85, 247));
+        if (t.Contains("diamond")) return (Color.FromArgb(158, 148, 255), Color.FromArgb(110, 96, 230));
+        if (t.Contains("platinum")) return (Color.FromArgb(92, 186, 255), Color.FromArgb(40, 130, 230));
+        if (t.Contains("gold")) return (Color.FromArgb(247, 200, 90), Color.FromArgb(217, 145, 26));
+        if (t.Contains("silver")) return (Color.FromArgb(206, 216, 230), Color.FromArgb(148, 163, 184));
+        if (t.Contains("bronze")) return (Color.FromArgb(230, 164, 104), Color.FromArgb(166, 98, 46));
+        if (t.Contains("tin")) return (Color.FromArgb(140, 196, 140), Color.FromArgb(80, 130, 84));
+        return (Color.FromArgb(140, 155, 182), Color.FromArgb(74, 88, 114));
     }
 
-    static (Color Fg, Color Bg, Color Border) TagColors(string tag)
+    public static Color GradeColor(string grade) => grade.Trim().ToUpperInvariant() switch
     {
-        var up = tag.ToUpperInvariant();
-        if (up.Contains("OFF-MAIN")) return (OverlayTheme.AccentGreen, Color.FromArgb(22, OverlayTheme.AccentGreen), Color.FromArgb(80, OverlayTheme.AccentGreen));
-        if (up.Contains("ON MAIN")) return (OverlayTheme.AccentGold, Color.FromArgb(22, OverlayTheme.AccentGold), Color.FromArgb(80, OverlayTheme.AccentGold));
-        if (up.Contains("RISK") || up.Contains("SMURF")) return (OverlayTheme.AccentRed, Color.FromArgb(24, OverlayTheme.AccentRed), Color.FromArgb(88, OverlayTheme.AccentRed));
-        if (up.Contains("PEAKED") || up.Contains("2V2")) return (OverlayTheme.AccentPurple, Color.FromArgb(22, OverlayTheme.AccentPurple), Color.FromArgb(80, OverlayTheme.AccentPurple));
-        if (up.Contains("CLIMB") || up.Contains("STREAK")) return (OverlayTheme.AccentCyan, Color.FromArgb(22, OverlayTheme.AccentCyan), Color.FromArgb(80, OverlayTheme.AccentCyan));
-        return (OverlayTheme.TextMuted, Color.FromArgb(16, 255, 255, 255), OverlayTheme.HairlineRim);
-    }
-
-    public static Color GradeColor(string grade) => grade.ToUpperInvariant() switch
-    {
-        "S" => Color.FromArgb(245, 197, 84),
-        "A" => Color.FromArgb(52, 211, 153),
-        "B" => Color.FromArgb(56, 189, 248),
-        "C" => Color.FromArgb(251, 146, 60),
-        _ => Color.FromArgb(244, 96, 116),
+        "S" => Color.FromArgb(255, 204, 82),
+        "A" => Color.FromArgb(61, 220, 151),
+        "B" => Color.FromArgb(82, 190, 255),
+        "C" => Color.FromArgb(255, 160, 84),
+        _ => Color.FromArgb(255, 102, 120),
     };
-
-    public static GraphicsPath RoundedRect(RectangleF r, float radius) => OverlayTheme.RoundedRect(r, radius);
 }

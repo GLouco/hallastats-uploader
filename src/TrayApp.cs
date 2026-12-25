@@ -160,11 +160,16 @@ sealed class TrayApp : ApplicationContext
             _recaps.SetFastMode(true);
             _ = RefreshSessionForPodiumAsync();
         });
-        _scout.PodiumEnded += () => OnUi(() =>
+        _scout.PodiumEnded += () =>
         {
-            _recaps.SetFastMode(false);
-            _podium?.Hide();
-        });
+            var atOnce = _scout.PodiumEndedByLoading;
+            OnUi(() =>
+            {
+                _recaps.SetFastMode(false);
+                if (atOnce) _podium?.Hide();
+                else _podium?.FadeOut();
+            });
+        };
 
         // Wire engine, recap watcher, and auto-updater
         _engine.Changed += () => OnUi(UpdateMenu);

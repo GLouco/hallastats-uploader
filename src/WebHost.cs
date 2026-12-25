@@ -132,6 +132,31 @@ static class WebHost
         core.NavigationCompleted += (_, _) => PushUploaderStatus();
     }
 
+    /// <summary>
+    /// Keeps the splash over the web view until the first page has its content, and brings it back with "Try again" when the site cannot be
+    /// reached. Pages the site itself answers with, a 404 for example, are shown as they are.
+    /// </summary>
+    public static void BindSplash(CoreWebView2 core, SplashPanel splash)
+    {
+        var browserError = false;
+        core.NavigationStarting += (_, _) => { if (splash.Visible) splash.ShowLoading("Loading…"); };
+        core.ContentLoading += (_, e) => browserError = e.IsErrorPage;
+        core.DOMContentLoaded += (_, _) => { if (!browserError) splash.Visible = false; };
+        core.NavigationCompleted += (_, e) =>
+        {
+            if (e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled) return; // another navigation took over
+            if (e.IsSuccess || !browserError) { splash.Visible = false; return; }
+            Log.Write($"webview navigation failed: {e.WebErrorStatus}");
+            splash.ShowProblem("Can't reach HallaStats", "Check your internet connection. New replays are kept and upload by themselves when it is back.");
+        };
+    }
+
+    public static void ShowStartFailure(SplashPanel splash, Exception ex) => splash.ShowProblem(
+        ex is WebView2RuntimeNotFoundException ? "WebView2 is missing" : "Couldn't open HallaStats here",
+        ex is WebView2RuntimeNotFoundException
+            ? "Install the Microsoft Edge WebView2 Runtime to see HallaStats in this window. Uploads and the in-game panels work without it."
+            : $"The Microsoft Edge WebView2 Runtime did not start: {ex.Message}");
+
     public static async Task TrySuspendAsync(WebView2? view)
     {
         if (view == null || view.IsDisposed || view.CoreWebView2 == null) return;

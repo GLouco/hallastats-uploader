@@ -1,3 +1,4 @@
+using HallaStatsUploader.Scout;
 using Microsoft.Web.WebView2.WinForms;
 
 namespace HallaStatsUploader;
@@ -9,12 +10,6 @@ namespace HallaStatsUploader;
 /// </summary>
 sealed class MainForm : Form
 {
-    static readonly Color BgDark = Color.FromArgb(11, 18, 36);
-    static readonly Color BarBg = Color.FromArgb(15, 24, 46);
-    static readonly Color BarBorder = Color.FromArgb(36, 52, 84);
-    static readonly Color TextMain = Color.FromArgb(236, 242, 255);
-    static readonly Color TextMuted = Color.FromArgb(154, 172, 206);
-
     readonly Func<Config> _getConfig;
     readonly Action<string> _onTokenReceived;
     readonly Action _onOpenOverlay;
@@ -23,24 +18,29 @@ sealed class MainForm : Form
     readonly Action _onUploadExisting;
     readonly Action _onInstallUpdate;
 
-    readonly Panel _bar;
-    readonly Panel _statusDot;
-    readonly Label _statusLabel;
-    readonly Panel _banner;
-    readonly Label _bannerTitle;
-    readonly Label _bannerText;
-    readonly System.Windows.Forms.Timer _bannerTimer;
-    readonly Panel _update;
-    readonly Label _updateTitle;
-    readonly Label _updateText;
-    readonly Button _btnInstall;
-    readonly Button _btnLater;
-    readonly Panel _strip;
-    readonly Label _stripLabel;
-    readonly Button _btnExisting;
-    readonly ToolTip _stripTip = new();
-    readonly Panel _hostPanel;
-    readonly Label _loadingLabel;
+    readonly BufferedPanel _bar = new() { Dock = DockStyle.Top, BackColor = OverlayTheme.BgHeader };
+    readonly BufferedPanel _statusDot = new() { BackColor = OverlayTheme.BgHeader };
+    readonly Label _statusLabel = MakeLabel(OverlayTheme.TextMuted);
+    readonly RoundedButton _btnHud = new() { Text = "Tactical HUD" };
+    readonly RoundedButton _btnCodex = new() { Text = "Combos" };
+    readonly RoundedButton _btnReload = new() { Text = "Reload" };
+    readonly RoundedButton _btnSettings = new() { Text = "Settings" };
+    Color _statusColor = OverlayTheme.AccentGreen;
+
+    readonly Banner _banner = new();
+    readonly RoundedButton _btnDismiss = new() { Text = "Dismiss" };
+    readonly System.Windows.Forms.Timer _bannerTimer = new() { Interval = 20_000 };
+    readonly Banner _update = new() { Accent = OverlayTheme.AccentCyan };
+    readonly RoundedButton _btnInstall = new() { Text = "Install & Restart", IsPrimary = true };
+    readonly RoundedButton _btnLater = new() { Text = "Later" };
+
+    readonly BufferedPanel _strip = new() { Dock = DockStyle.Bottom, BackColor = OverlayTheme.BgHeader };
+    readonly Label _stripLabel = MakeLabel(OverlayTheme.TextDim);
+    readonly RoundedButton _btnExisting = new() { Text = "Upload existing replays…" };
+    readonly ToolTip _tips = new();
+
+    readonly Panel _hostPanel = new() { Dock = DockStyle.Fill, BackColor = OverlayTheme.BgWindow };
+    readonly SplashPanel _splash;
     readonly System.Windows.Forms.Timer _idleDisposeTimer;
 
     WebView2? _web;
@@ -68,142 +68,68 @@ sealed class MainForm : Form
         _pendingUrl = getConfig().Site + "/";
 
         Text = "HallaStats Desktop";
-        BackColor = BgDark;
-        ForeColor = TextMain;
-        Font = new Font("Segoe UI", 9.5f);
-        MinimumSize = new Size(860, 560);
-        Size = new Size(1280, 820);
+        AutoScaleMode = AutoScaleMode.None;
+        BackColor = OverlayTheme.BgWindow;
+        ForeColor = OverlayTheme.TextPrimary;
         StartPosition = FormStartPosition.CenterScreen;
         try { using var s = typeof(MainForm).Assembly.GetManifestResourceStream("app.ico"); if (s != null) Icon = new Icon(s); } catch { }
 
+        ApplyScale();
+        var wa = (Screen.PrimaryScreen ?? Screen.AllScreens[0]).WorkingArea;
+        Size = new Size(Math.Min(S(1280), wa.Width - 32), Math.Min(S(820), wa.Height - 32));
         ApplySavedBounds(getConfig().WindowBounds);
 
-        // Compact top status strip
-        _bar = new Panel
-        {
-            Dock = DockStyle.Top,
-            Height = 36,
-            BackColor = BarBg,
-            Padding = new Padding(12, 0, 10, 0),
-        };
-        _bar.Paint += (_, e) =>
-        {
-            using var pen = new Pen(BarBorder);
-            e.Graphics.DrawLine(pen, 0, _bar.Height - 1, _bar.Width, _bar.Height - 1);
-        };
-
-        var leftFlow = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Left,
-            AutoSize = true,
-            WrapContents = false,
-            Padding = new Padding(0, 8, 0, 0),
-            BackColor = Color.Transparent,
-        };
-        _statusDot = new Panel
-        {
-            Size = new Size(10, 10),
-            Margin = new Padding(0, 5, 7, 0),
-            BackColor = Color.FromArgb(34, 197, 94),
-        };
+        // Top bar: what the uploader is doing on the left, the tools on the right
+        _bar.Paint += (_, e) => OverlayTheme.Line(e.Graphics, 0, _bar.Height - 1, _bar.Width, _bar.Height - 1);
         _statusDot.Paint += (_, e) =>
         {
-            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            using var clear = new SolidBrush(BarBg);
-            e.Graphics.FillRectangle(clear, _statusDot.ClientRectangle);
-            using var b = new SolidBrush(_statusDot.BackColor);
-            e.Graphics.FillEllipse(b, 0, 0, 9, 9);
+            OverlayTheme.Prepare(e.Graphics);
+            var d = 8f * OverlayTheme.Scale(this);
+            var c = _statusDot.Width / 2f;
+            using var halo = new SolidBrush(Color.FromArgb(50, _statusColor));
+            using var dot = new SolidBrush(_statusColor);
+            e.Graphics.FillEllipse(halo, c - d * 0.9f, c - d * 0.9f, d * 1.8f, d * 1.8f);
+            e.Graphics.FillEllipse(dot, c - d / 2f, c - d / 2f, d, d);
         };
-        _statusLabel = new Label
-        {
-            AutoSize = true,
-            UseMnemonic = false,
-            ForeColor = TextMuted,
-            Text = "Watching for new replays",
-            Margin = new Padding(0, 1, 0, 0),
-        };
-        leftFlow.Controls.Add(_statusDot);
-        leftFlow.Controls.Add(_statusLabel);
+        _statusLabel.Text = "Watching for new replays";
+        _btnHud.Click += (_, _) => _onOpenOverlay();
+        _btnCodex.Click += (_, _) => _onOpenCodex();
+        _btnReload.Click += (_, _) => Reload();
+        _btnSettings.Click += (_, _) => _onOpenSettings();
+        _tips.SetToolTip(_btnReload, "Load this page again");
+        _tips.SetToolTip(_btnSettings, "Token, replay folder and hotkeys");
+        _btnHud.MouseEnter += (_, _) => _tips.SetToolTip(_btnHud, WithKey("Show or hide the Tactical HUD", _getConfig().HudHotkey));
+        _btnCodex.MouseEnter += (_, _) => _tips.SetToolTip(_btnCodex, WithKey("Show or hide the combo codex", _getConfig().CodexHotkey));
+        _bar.Controls.AddRange([_statusDot, _statusLabel, _btnHud, _btnCodex, _btnReload, _btnSettings]);
+        _bar.Layout += (_, _) => LayoutBar();
 
-        var rightFlow = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Right,
-            AutoSize = true,
-            WrapContents = false,
-            Padding = new Padding(0, 5, 0, 0),
-            BackColor = Color.Transparent,
-        };
-        var btnOverlay = MakeBarButton("Tactical HUD", "Toggle Tactical HUD (Alt+T)");
-        btnOverlay.Click += (_, _) => _onOpenOverlay();
-        var btnCodex = MakeBarButton("Combos", "Toggle Combo Codex overlay (Alt+C)");
-        btnCodex.Click += (_, _) => _onOpenCodex();
-        var btnReload = MakeBarButton("↻", "Reload page");
-        btnReload.Click += (_, _) => Reload();
-        var btnSettings = MakeBarButton("Settings", "Uploader & hotkey settings");
-        btnSettings.Click += (_, _) => _onOpenSettings();
-
-        rightFlow.Controls.AddRange([btnOverlay, btnCodex, btnReload, btnSettings]);
-        _bar.Controls.Add(rightFlow);
-        _bar.Controls.Add(leftFlow);
-
-        _hostPanel = new Panel { Dock = DockStyle.Fill, BackColor = BgDark };
-        _loadingLabel = new Label
-        {
-            Text = "Loading HallaStats…",
-            ForeColor = TextMuted,
-            AutoSize = false,
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleCenter,
-            Font = new Font("Segoe UI", 11f),
-        };
-        _hostPanel.Controls.Add(_loadingLabel);
+        _splash = new SplashPanel(Reload);
+        _splash.ShowLoading("Loading…");
+        _hostPanel.Controls.Add(_splash);
 
         // Shown after Save / pairing: did the setup work?
-        _banner = new Panel { Dock = DockStyle.Top, Height = 52, Visible = false };
-        _bannerTitle = new Label { AutoSize = true, UseMnemonic = false, ForeColor = Color.White, Font = new Font("Segoe UI", 10f, FontStyle.Bold), Location = new Point(12, 6), BackColor = Color.Transparent };
-        _bannerText = new Label { AutoSize = false, UseMnemonic = false, AutoEllipsis = true, ForeColor = Color.White, Location = new Point(12, 28), Height = 20, BackColor = Color.Transparent };
-        var btnDismiss = MakeBarButton("Dismiss", "Hide this message");
-        btnDismiss.Click += (_, _) => HideBanner();
-        _banner.Controls.AddRange([btnDismiss, _bannerTitle, _bannerText]);
-        _banner.Layout += (_, _) =>
-        {
-            btnDismiss.Location = new Point(_banner.Width - btnDismiss.Width - 12, (_banner.Height - btnDismiss.Height) / 2);
-            _bannerText.Width = Math.Max(50, btnDismiss.Left - 24);
-        };
-        _bannerTimer = new System.Windows.Forms.Timer { Interval = 20_000 };
+        _btnDismiss.Click += (_, _) => HideBanner();
+        _banner.SetButtons(_btnDismiss);
         _bannerTimer.Tick += (_, _) => HideBanner();
 
         // A newer version is out (Updater.cs). Stays until it is installed or put off.
-        _update = new Panel { Dock = DockStyle.Top, Height = 52, Visible = false, BackColor = Color.FromArgb(29, 78, 216) };
-        _updateTitle = new Label { AutoSize = true, UseMnemonic = false, ForeColor = Color.White, Font = new Font("Segoe UI", 10f, FontStyle.Bold), Location = new Point(12, 6), BackColor = Color.Transparent };
-        _updateText = new Label { AutoSize = false, UseMnemonic = false, AutoEllipsis = true, ForeColor = Color.White, Location = new Point(12, 28), Height = 20, BackColor = Color.Transparent };
-        _btnInstall = MakeBarButton("Install && Restart", "Download the new version, check it and restart");
         _btnInstall.Click += (_, _) => _onInstallUpdate();
-        _btnLater = MakeBarButton("Later", "Hide this. The tray menu can still install it.");
         _btnLater.Click += (_, _) => _update.Visible = false;
-        _update.Controls.AddRange([_btnInstall, _btnLater, _updateTitle, _updateText]);
-        _update.Layout += (_, _) =>
-        {
-            _btnLater.Location = new Point(_update.Width - _btnLater.Width - 12, (_update.Height - _btnLater.Height) / 2);
-            _btnInstall.Location = new Point(_btnLater.Left - _btnInstall.Width - 8, _btnLater.Top);
-            _updateText.Width = Math.Max(50, _btnInstall.Left - 24);
-        };
+        _tips.SetToolTip(_btnInstall, "Download the new version, check it and restart");
+        _tips.SetToolTip(_btnLater, "Hide this. The tray menu can still install it.");
+        _update.SetButtons(_btnLater, _btnInstall);
 
         // Always there: the watched folder, the last upload, and older-replay progress
-        _strip = new Panel { Dock = DockStyle.Bottom, Height = 34, BackColor = BarBg };
-        _strip.Paint += (_, e) =>
-        {
-            using var pen = new Pen(BarBorder);
-            e.Graphics.DrawLine(pen, 0, 0, _strip.Width, 0);
-        };
-        _stripLabel = new Label { AutoSize = false, UseMnemonic = false, AutoEllipsis = true, ForeColor = TextMuted, Font = new Font("Segoe UI", 8.5f), Location = new Point(12, 9), Height = 18, BackColor = Color.Transparent };
-        _btnExisting = MakeBarButton("Upload existing replays…", "Upload replays from before you set up the app");
+        _strip.Paint += (_, e) => OverlayTheme.Line(e.Graphics, 0, 0, _strip.Width, 0);
         _btnExisting.Click += (_, _) => _onUploadExisting();
-        _strip.Controls.AddRange([_btnExisting, _stripLabel]);
+        _tips.SetToolTip(_btnExisting, "Upload replays from before you set up the app");
+        _strip.Controls.AddRange([_stripLabel, _btnExisting]);
         _strip.Layout += (_, _) =>
         {
-            _btnExisting.Location = new Point(_strip.Width - _btnExisting.Width - 10, (_strip.Height - _btnExisting.Height) / 2 + 1);
-            _stripLabel.Width = Math.Max(50, _btnExisting.Left - 24);
+            var s = OverlayTheme.Scale(this);
+            _btnExisting.SizeToText(s, 26);
+            _btnExisting.Location = new Point(_strip.Width - _btnExisting.Width - S(12), (_strip.Height - _btnExisting.Height) / 2);
+            _stripLabel.SetBounds(S(16), 0, Math.Max(50, _btnExisting.Left - S(28)), _strip.Height);
         };
 
         Controls.Add(_hostPanel);
@@ -223,38 +149,136 @@ sealed class MainForm : Form
         FormClosing += OnClosing;
     }
 
-    static Button MakeBarButton(string text, string tip)
+    int S(float logical) => (int)Math.Round(logical * OverlayTheme.Scale(this));
+
+    static Label MakeLabel(Color color) => new() { UseMnemonic = false, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, ForeColor = color, BackColor = Color.Transparent };
+
+    static string WithKey(string text, string? key) => string.IsNullOrWhiteSpace(key) ? text : $"{text} ({key})";
+
+    void ApplyScale()
     {
-        var b = new Button
+        var s = OverlayTheme.Scale(this);
+        var wa = (IsHandleCreated ? Screen.FromControl(this) : Screen.PrimaryScreen ?? Screen.AllScreens[0]).WorkingArea;
+        MinimumSize = new Size(Math.Min(S(860), wa.Width), Math.Min(S(560), wa.Height));
+        _bar.Height = S(48);
+        _strip.Height = S(40);
+        _statusLabel.Font = OverlayTheme.F(Face.Semi, OverlayTheme.SizeBody, s);
+        _stripLabel.Font = OverlayTheme.F(Face.Text, OverlayTheme.SizeSmall, s);
+        _banner.ApplyScale(s);
+        _update.ApplyScale(s);
+    }
+
+    void LayoutBar()
+    {
+        var s = OverlayTheme.Scale(this);
+        var x = _bar.Width - S(12);
+        foreach (var b in new[] { _btnSettings, _btnReload, _btnCodex, _btnHud })
         {
-            Text = text,
-            AutoSize = true,
-            Height = 25,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(24, 38, 68),
-            ForeColor = TextMain,
-            Cursor = Cursors.Hand,
-            Margin = new Padding(4, 0, 0, 0),
-            Padding = new Padding(6, 0, 6, 0),
-            Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
-        };
-        b.FlatAppearance.BorderColor = Color.FromArgb(52, 74, 114);
-        b.FlatAppearance.BorderSize = 1;
-        b.FlatAppearance.MouseOverBackColor = Color.FromArgb(35, 56, 98);
-        var tt = new ToolTip();
-        tt.SetToolTip(b, tip);
-        return b;
+            b.SizeToText(s, 30);
+            x -= b.Width;
+            b.Location = new Point(x, (_bar.Height - b.Height) / 2);
+            x -= S(6);
+        }
+        _statusDot.SetBounds(S(14), (_bar.Height - S(18)) / 2, S(18), S(18));
+        _statusLabel.SetBounds(_statusDot.Right + S(6), 0, Math.Max(50, x - _statusDot.Right - S(12)), _bar.Height);
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        OverlayTheme.ApplyDarkTitleBar(Handle);
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        ApplyScale();
+        PerformLayout();
+        LayoutBar();
+        Invalidate(true);
+    }
+
+    /// <summary>A message across the window: a coloured edge, a title, a line of text and its buttons.</summary>
+    sealed class Banner : BufferedPanel
+    {
+        readonly Label _title = MakeLabel(OverlayTheme.TextPrimary);
+        readonly Label _text = MakeLabel(OverlayTheme.TextMuted);
+        RoundedButton[] _buttons = [];
+        Color _accent = OverlayTheme.AccentGreen;
+        float _s = 1f;
+
+        public Banner()
+        {
+            Dock = DockStyle.Top;
+            Visible = false;
+            Controls.AddRange([_title, _text]);
+        }
+
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        public Color Accent
+        {
+            get => _accent;
+            set
+            {
+                _accent = value;
+                var b = OverlayTheme.BgCardTop;
+                int Mix(int back, int over) => back + (over - back) * 14 / 100;
+                BackColor = Color.FromArgb(Mix(b.R, value.R), Mix(b.G, value.G), Mix(b.B, value.B));
+            }
+        }
+
+        public Label Body => _text;
+
+        /// <summary>From the right edge to the left.</summary>
+        public void SetButtons(params RoundedButton[] buttons)
+        {
+            _buttons = buttons;
+            Controls.AddRange(buttons);
+        }
+
+        public void SetText(string title, string text) => (_title.Text, _text.Text) = (title, text);
+
+        public void ApplyScale(float s)
+        {
+            _s = s;
+            Height = (int)(58 * s);
+            _title.Font = OverlayTheme.F(Face.Semi, 14f, s);
+            _text.Font = OverlayTheme.F(Face.Text, OverlayTheme.SizeSmall, s);
+        }
+
+        protected override void OnLayout(LayoutEventArgs e)
+        {
+            base.OnLayout(e);
+            var x = Width - (int)(12 * _s);
+            foreach (var b in _buttons)
+            {
+                b.SizeToText(_s, 30);
+                x -= b.Width;
+                b.Location = new Point(x, (Height - b.Height) / 2);
+                x -= (int)(8 * _s);
+            }
+            var left = (int)(18 * _s);
+            _title.SetBounds(left, (int)(9 * _s), Math.Max(50, x - left), (int)(20 * _s));
+            _text.SetBounds(left, (int)(30 * _s), Math.Max(50, x - left), (int)(18 * _s));
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            using var edge = new SolidBrush(_accent);
+            e.Graphics.FillRectangle(edge, 0, 0, 4 * _s, Height);
+            OverlayTheme.Line(e.Graphics, 0, Height - 1, Width, Height - 1);
+        }
     }
 
     public void UpdateStatus(Engine.Phase phase, string text, string? accountSummary)
     {
         if (IsDisposed) return;
-        _statusDot.BackColor = phase switch
+        _statusColor = phase switch
         {
-            Engine.Phase.Uploading => Color.FromArgb(34, 211, 238),
-            Engine.Phase.Paused => Color.FromArgb(148, 163, 184),
-            Engine.Phase.Error or Engine.Phase.NeedsToken or Engine.Phase.NoFolder => Color.FromArgb(239, 68, 68),
-            _ => Color.FromArgb(34, 197, 94),
+            Engine.Phase.Uploading => OverlayTheme.AccentCyan,
+            Engine.Phase.Paused => OverlayTheme.TextDim,
+            Engine.Phase.Error or Engine.Phase.NeedsToken or Engine.Phase.NoFolder => OverlayTheme.AccentRed,
+            _ => OverlayTheme.AccentGreen,
         };
         _statusDot.Invalidate();
         _statusLabel.Text = string.IsNullOrWhiteSpace(accountSummary) ? text : $"{text}  ·  {accountSummary}";
@@ -268,7 +292,7 @@ sealed class MainForm : Form
         _stripLabel.Text = running
             ? $"Uploading existing replays: {bulk!.Done:N0} of {bulk.Total:N0}  ·  {bulk.Uploaded:N0} uploaded, {bulk.Already:N0} already on HallaStats, {bulk.Skipped:N0} skipped"
             : $"{(Directory.Exists(folder) ? "Watching" : "Folder not found:")} {folder}  ·  {(lastUpload == null ? "No uploads from this PC yet" : $"Last upload: {lastUpload}")}";
-        _stripTip.SetToolTip(_stripLabel, _stripLabel.Text);
+        _tips.SetToolTip(_stripLabel, _stripLabel.Text);
         _btnExisting.Text = running ? "Stop" : "Upload existing replays…";
         _strip.PerformLayout();
     }
@@ -277,10 +301,9 @@ sealed class MainForm : Form
     public void ShowBanner(bool ok, string title, string text)
     {
         if (IsDisposed) return;
-        _banner.BackColor = ok ? Color.FromArgb(21, 128, 61) : Color.FromArgb(185, 28, 28);
-        _bannerTitle.Text = title;
-        _bannerText.Text = text;
-        _stripTip.SetToolTip(_bannerText, text);
+        _banner.Accent = ok ? OverlayTheme.AccentGreen : OverlayTheme.AccentRed;
+        _banner.SetText(title, text);
+        _tips.SetToolTip(_banner.Body, text);
         _banner.Visible = true;
         _bannerTimer.Stop();
         if (ok) _bannerTimer.Start();
@@ -290,9 +313,8 @@ sealed class MainForm : Form
     public void ShowUpdate(string version, string? problem = null, bool busy = false)
     {
         if (IsDisposed) return;
-        _updateTitle.Text = busy ? $"Installing {version}…" : $"Update available ({version})";
-        _updateText.Text = problem ?? (busy ? "Downloading and checking it. HallaStats Desktop restarts by itself." : "Takes a few seconds. Your token, settings and upload history stay.");
-        _stripTip.SetToolTip(_updateText, _updateText.Text);
+        _update.SetText(busy ? $"Installing {version}…" : $"Update available ({version})", problem ?? (busy ? "Downloading and checking it. HallaStats Desktop restarts by itself." : "Takes a few seconds. Your token, settings and upload history stay."));
+        _tips.SetToolTip(_update.Body, _update.Body.Text);
         _btnInstall.Enabled = _btnLater.Enabled = !busy;
         _update.Visible = true;
     }
@@ -330,7 +352,7 @@ sealed class MainForm : Form
         if (IsDisposed) return;
         if (_web != null && !_web.IsDisposed && _webReady && _web.CoreWebView2 != null)
         {
-            if (!string.Equals(_web.CoreWebView2.Source, url, StringComparison.OrdinalIgnoreCase))
+            if (_splash.Failed || !string.Equals(_web.CoreWebView2.Source, url, StringComparison.OrdinalIgnoreCase))
                 _web.CoreWebView2.Navigate(url);
             return;
         }
@@ -338,11 +360,11 @@ sealed class MainForm : Form
         _initializing = true;
         try
         {
-            _loadingLabel.Visible = true;
-            var w = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = BgDark };
+            _splash.ShowLoading("Loading…");
+            var w = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = OverlayTheme.BgWindow };
             _web = w;
             _hostPanel.Controls.Add(w);
-            w.BringToFront();
+            _splash.BringToFront();
 
             await WebHost.InitializeAsync(
                 w,
@@ -353,14 +375,13 @@ sealed class MainForm : Form
 
             if (IsDisposed || _web != w) return;
             _webReady = true;
-            _loadingLabel.Visible = false;
+            WebHost.BindSplash(w.CoreWebView2, _splash);
             w.CoreWebView2.Navigate(_pendingUrl);
         }
         catch (Exception ex)
         {
             Log.Write($"MainForm WebView2 init failed: {ex.Message}");
-            _loadingLabel.Text = $"Could not start WebView2 runtime.\n{ex.Message}\n\nInstall Microsoft Edge WebView2 Runtime to view HallaStats inside the app.";
-            _loadingLabel.Visible = true;
+            WebHost.ShowStartFailure(_splash, ex);
             DisposeWebView();
         }
         finally
@@ -403,7 +424,7 @@ sealed class MainForm : Form
         _allowClose = true;
         _idleDisposeTimer.Stop();
         _bannerTimer.Dispose();
-        _stripTip.Dispose();
+        _tips.Dispose();
         SaveBounds();
         DisposeWebView();
         if (!IsDisposed) Close();
