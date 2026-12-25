@@ -47,7 +47,7 @@ static class VisualTests
 
     static void PrefetchPortraits()
     {
-        var urls = new[] { "teros", "yumiko", "mordex", "diana", "tezca", "kaya", "bodvar", "wushang", "koji", "ada" }.Select(Icon);
+        var urls = new[] { "teros", "yumiko", "mordex", "diana", "tezca", "kaya", "bodvar", "wushang", "koji", "ada", "brynn" }.Select(Icon);
         Task.Run(() => PortraitCache.PrefetchUrlsAsync(urls)).Wait(15_000);
     }
 
@@ -117,6 +117,7 @@ static class VisualTests
         Case("sparse", [Sparse()], Vp1080);
         Case("mixed", [NotFound(), Gold()], Vp1080);
         Case("720p", [Valhallan(), NonLatin()], new Rectangle(0, 0, 1280, 720));
+        Case("real", [Brynn(), TezcaPlayer()], Vp1080);
         Case("1440p", [Gold()], new Rectangle(0, 0, 2560, 1440));
     }
 
@@ -512,6 +513,19 @@ static class VisualTests
         Tags = ["OFF-MAIN", "HIGH RISK"], AvgGrade = "C", AvgScore = 490, AnalyzedMatches = 3,
         H2H = new ScoutH2H { Wins = 1, Losses = 4 }, TopHabits = ["Jumps after hitstun 61%"],
         TopLegends = [new ScoutLegend { Name = "Kaya", Level = 62, Elo = 2188, Winrate = 53.3, IconUrl = Icon("kaya") }],
+    };
+
+    static ScoutPlayer Brynn() => new()
+    {
+        QueryName = "aegon", Name = "aegon", Found = true, BrawlhallaId = 3, CurrentLegend = "Brynn", CurrentLegendIconUrl = Icon("brynn"), OnMain = false,
+        Tags = ["OFF-MAIN"], AvgGrade = "C", AvgScore = 496, AnalyzedMatches = 1, TopHabits = ["Spot-dodges 50%", "Wait on landing 45%"],
+    };
+
+    static ScoutPlayer TezcaPlayer() => new()
+    {
+        QueryName = "beyaz", Name = "beyaz", Found = true, Ambiguous = true, BrawlhallaId = 4, Region = "EU", Tier = "Diamond", Elo = 2402, PeakElo = 2436,
+        Wins = 66, Losses = 42, Winrate = 61.1, CurrentLegend = "Tezca", CurrentLegendIconUrl = Icon("tezca"), OnMain = false, Tags = ["OFF-MAIN", "CLIMBING"],
+        AvgGrade = "C", AvgScore = 392, AnalyzedMatches = 2, H2H = new ScoutH2H { Wins = 3, Losses = 2 }, TopHabits = ["Aerial-heavy (80% airborne)"],
     };
 
     static ScoutPlayer Sparse() => new() { QueryName = "newbie", Name = "newbie", Found = true, GamesPlayed = 3 };
