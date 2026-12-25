@@ -56,8 +56,6 @@ static class OverlayTheme
     // ---- shape and spacing (logical px) ----
     public const float RadiusCard = 10f;
     public const float RadiusControl = 6f;
-    public const float Pad = 16f;
-    public const float Gap = 10f;
 
     // ---- type scale (logical px) ----
     public const float SizeLabel = 11f;
@@ -172,9 +170,6 @@ static class OverlayTheme
         Text(g, title, F(Face.Semi, SizeBody, s), TextPrimary, new RectangleF(0, height / 2f - 18f * s, width, 18f * s));
         Text(g, detail, F(Face.Text, SizeSmall, s), TextDim, new RectangleF(0, height / 2f, width, 17f * s));
     }
-
-    public static void DrawCenteredText(Graphics g, string text, Font font, Color color, RectangleF rect) =>
-        Text(g, text, font, color, rect, StringAlignment.Center);
 
     // ---- windows ----
     public static void ApplyRoundedWindow(IntPtr hwnd, Color? borderColor = null)

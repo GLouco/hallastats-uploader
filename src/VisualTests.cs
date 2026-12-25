@@ -210,10 +210,9 @@ static class VisualTests
         using (var card = new ScoutCardForm())
         {
             card.ShowOpponents([Gold()], Vp1080, 30, "Alt+T");
-            Pump(40);
             var early = card.Opacity;
             Pump(300);
-            Check($"scout card fades in (opacity {early:0.00} then {card.Opacity:0.00})", early < 0.9 && card.Opacity > 0.95);
+            Check($"scout card fades in (opacity {early:0.00} at first, then {card.Opacity:0.00})", early < 0.5 && card.Opacity > 0.95);
             Check("scout card is click-through, a tool window and never activated", (GetWindowLong(card.Handle, -20) & clickThrough) == clickThrough);
             Check("scout card does not take the focus", GetForegroundWindow() != card.Handle && !card.ContainsFocus);
             card.Fader.FadeOut();
@@ -417,13 +416,23 @@ static class VisualTests
     /// <summary>MainForm and OverlayForm when nothing answers at the site's address, or when WebView2 cannot start.</summary>
     static void Broken(string name)
     {
-        var cfg = new Config { Token = "", ReplayFolder = Config.Home, SiteUrl = "http://127.0.0.1:9" };
+        var cfg = new Config { Token = "", ReplayFolder = Config.Home, SiteUrl = "http://127.0.0.1:9119" };
         using (var main = new MainForm(() => cfg, _ => { }, () => { }, () => { }, () => { }, () => { }, () => { }))
         {
             main.ClientSize = new Size(1200, 720);
             main.ShowAndNavigate("/");
             Pump(6_000);
             Shot(main, "main_" + name);
+            if (name == "offline")
+            {
+                // the site answers again: Try again has to bring the page up
+                var splash = All<SplashPanel>(main).Single();
+                var failed = splash is { Visible: true, Failed: true };
+                using var back = new SampleServer(9119);
+                All<RoundedButton>(splash).Single().PerformClick();
+                for (var i = 0; i < 40 && splash.Visible; i++) Pump(100);
+                File.WriteAllText(Path.Combine(_out, "offline.txt"), $"{(failed && !splash.Visible ? "ok  " : "FAIL")} Try again shows the page once the site answers");
+            }
             main.ForceClose();
         }
         using (var ov = new OverlayForm(() => cfg, _ => { }, _ => { }))
@@ -581,9 +590,9 @@ static class VisualTests
         public string Url { get; }
         public volatile bool Empty;
 
-        public SampleServer()
+        public SampleServer(int port = 0)
         {
-            var probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+            var probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, port);
             probe.Start();
             Url = $"http://127.0.0.1:{((IPEndPoint)probe.LocalEndpoint).Port}";
             probe.Stop();

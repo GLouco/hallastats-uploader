@@ -145,7 +145,7 @@ sealed class TextField : Panel
         BackColor = Color.Transparent;
         Cursor = Cursors.IBeam;
         TabStop = false;
-        Box = new TextBox { BorderStyle = BorderStyle.None, BackColor = OverlayTheme.BgInset, ForeColor = OverlayTheme.TextPrimary, PlaceholderText = placeholder };
+        Box = new TextBox { BorderStyle = BorderStyle.None, AutoSize = false, BackColor = OverlayTheme.BgInset, ForeColor = OverlayTheme.TextPrimary, PlaceholderText = placeholder };
         Box.GotFocus += (_, _) => Invalidate();
         Box.LostFocus += (_, _) => Invalidate();
         Controls.Add(Box);
@@ -160,7 +160,8 @@ sealed class TextField : Panel
         var font = OverlayTheme.F(Face.Text, OverlayTheme.SizeBody, s);
         if (Box.Font != font) Box.Font = font;
         var pad = (int)(11 * s);
-        Box.SetBounds(pad, (Height - Box.PreferredHeight) / 2 + 1, Math.Max(20, Width - pad * 2), Box.PreferredHeight);
+        var h = font.Height + 2; // the automatic height is too low for letters like g and y at larger scales
+        Box.SetBounds(pad, (Height - h) / 2, Math.Max(20, Width - pad * 2), h);
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -561,6 +562,7 @@ sealed class OverlayFader : IDisposable
         {
             _form.Opacity = 0;
             ShowWindow(_form.Handle, SW_SHOWNOACTIVATE);
+            _form.Update(); // paint first: a slow first paint would otherwise eat the fade
         }
         SetWindowPos(_form.Handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
         Animate(_target);

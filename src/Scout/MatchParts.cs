@@ -8,10 +8,15 @@ static class MatchParts
     {
         var h = 42f * s;
         if (!draw) return h;
-        var w = r.Width / cells.Count;
-        for (var i = 0; i < cells.Count; i++)
+        // even columns, unless a label needs more room: then the spare room is shared out instead
+        var label = OverlayTheme.F(Face.Semi, OverlayTheme.SizeLabel, s);
+        var need = cells.Select((c, i) => OverlayTheme.Width(g, c.Label, label) + (i > 0 ? 15f : 6f) * s).ToList();
+        var even = need.Max() <= r.Width / cells.Count;
+        var x = r.X;
+        var w = 0f;
+        for (var i = 0; i < cells.Count; i++, x += w)
         {
-            var x = r.X + i * w;
+            w = even ? r.Width / cells.Count : need[i] + (r.Width - need.Sum()) / cells.Count;
             if (i > 0) OverlayTheme.Line(g, x, r.Y + 4f * s, x, r.Y + h - 4f * s);
             OverlayTheme.Stat(g, cells[i].Label, cells[i].Value, cells[i].Color, new RectangleF(x + (i > 0 ? 11f * s : 0), r.Y, w - (i > 0 ? 13f * s : 4f * s), h), s, 20f);
         }
