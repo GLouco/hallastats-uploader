@@ -321,9 +321,7 @@ sealed class TrayApp : ApplicationContext
                 api: _engine.Api,
                 scout: _scout,
                 getLastMatch: () => _lastMatch,
-                onOpenMainPath: path => ShowMain(path),
-                onOpenCodexOverlay: () => ToggleOverlay("/combos?overlay=1"),
-                onOpenQueueOverlay: () => ToggleOverlay("/queue?overlay=1"));
+                onOpenMainPath: path => ShowMain(path));
         }
         return _hud;
     }

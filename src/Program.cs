@@ -596,7 +596,7 @@ static class Program
         var api = new Api(() => cfg);
         using var scout = new ScoutController(() => cfg, api, () => ("GLouco", "EU", 2062), startTimer: false);
         var snap = new LastMatchSnapshot { Recap = recap1v1, Opponents = [oppGold4], IsAnalysing = false, PendingMatchId = recap1v1.MatchId, UpdatedAtUtc = DateTime.UtcNow };
-        using var hud = new TacticalHudForm(() => cfg, api, scout, () => snap, _ => { }, () => { }, () => { });
+        using var hud = new TacticalHudForm(() => cfg, api, scout, () => snap, _ => { });
 
         hud.Show();
         hud.ShowPlayersForTest([oppGold4], "Last scouted 0m ago (1v1)");

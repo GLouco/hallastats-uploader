@@ -15,8 +15,8 @@ public sealed class LastMatchSnapshot
 }
 
 /// <summary>
-/// The Alt+T Tactical HUD: a native window (GDI+ WinForms, no WebView2) with the live opponent, the last match, the session and the
-/// combo tools. Drag it by the header, resize it at any edge or the corner grip. Its height follows the content until the user sizes it.
+/// The Alt+T Tactical HUD: a native window (GDI+ WinForms, no WebView2) with the live opponent, the last match and the session.
+/// Drag it by the header, resize it at any edge or the corner grip. Its height follows the content until the user sizes it.
 /// </summary>
 sealed partial class TacticalHudForm : Form
 {
@@ -66,10 +66,6 @@ sealed partial class TacticalHudForm : Form
     readonly SessionSummary _summary = new() { Dock = DockStyle.Top };
     readonly DarkScrollPanel _sessScroll = new() { Dock = DockStyle.Fill };
 
-    // combos
-    readonly DarkScrollPanel _comboScroll = new() { Dock = DockStyle.Fill };
-    readonly ComboPanel _combos;
-
     readonly ToolTip _tips = new();
     IntPtr _prevForeground = IntPtr.Zero;
     bool _allowClose;
@@ -83,9 +79,7 @@ sealed partial class TacticalHudForm : Form
         Api api,
         ScoutController scout,
         Func<LastMatchSnapshot> getLastMatch,
-        Action<string> onOpenMainPath,
-        Action onOpenCodexOverlay,
-        Action onOpenQueueOverlay)
+        Action<string> onOpenMainPath)
     {
         _getConfig = getConfig;
         _api = api;
@@ -112,7 +106,7 @@ sealed partial class TacticalHudForm : Form
             OverlayTheme.Text(e.Graphics, "HALLASTATS", OverlayTheme.F(Face.DisplayBold, 17f, S1), OverlayTheme.AccentCyan, new RectangleF(S(18), 0, S(110), _header.Height));
             OverlayTheme.Line(e.Graphics, 0, _header.Height - 1, _header.Width, _header.Height - 1);
         };
-        _tabs = [MakeTab("Live match", 0), MakeTab("Last match", 1), MakeTab("Session", 2), MakeTab("Combos", 3)];
+        _tabs = [MakeTab("Live match", 0), MakeTab("Last match", 1), MakeTab("Session", 2)];
         _header.Controls.AddRange(_tabs);
         _fullApp.Click += (_, _) => OpenMain("/");
         _close.Click += (_, _) => HideAndRestoreFocus();
@@ -147,16 +141,7 @@ sealed partial class TacticalHudForm : Form
         _sessHeader.Controls.AddRange([_sessSub, _refreshSessBtn]);
         var session = MakePane(_sessScroll, _summary, _sessHeader);
 
-        // ---- combos ----
-        _combos = new ComboPanel(
-            () => _getConfig().CodexHotkey,
-            () => { HideAndRestoreFocus(restoreFocus: false); onOpenCodexOverlay(); },
-            () => { HideAndRestoreFocus(restoreFocus: false); onOpenQueueOverlay(); },
-            () => OpenMain("/combos"));
-        _comboScroll.SetItems([_combos]);
-        var combos = MakePane(_comboScroll);
-
-        _panes = [live, last, session, combos];
+        _panes = [live, last, session];
 
         // ---- footer ----
         _footer.Paint += (_, e) =>
@@ -271,7 +256,7 @@ sealed partial class TacticalHudForm : Form
         _refreshLastBtn.SizeToText(S1, 30);
         _refreshSessBtn.SizeToText(S1, 30);
         _summary.Height = S(96);
-        foreach (var sc in new[] { _liveScroll, _lastScroll, _sessScroll, _comboScroll }) sc.ItemGap = S(sc == _sessScroll ? 6 : 10);
+        foreach (var sc in new[] { _liveScroll, _lastScroll, _sessScroll }) sc.ItemGap = S(sc == _sessScroll ? 6 : 10);
     }
 
     protected override void OnDpiChanged(DpiChangedEventArgs e)
@@ -451,8 +436,7 @@ sealed partial class TacticalHudForm : Form
 
         if (idx == 0) RefreshLiveMatchCards();
         else if (idx == 1) { RefreshLastMatch(); _ = FetchLatestRecapIfNeededAsync(force: false); }
-        else if (idx == 2) _ = LoadSessionAsync();
-        else FitHeightToActiveTab(forceAutoFit: !_userResizedHeight);
+        else _ = LoadSessionAsync();
     }
 
     void FitHeightToActiveTab(bool forceAutoFit = true)
@@ -466,8 +450,7 @@ sealed partial class TacticalHudForm : Form
         {
             0 => _searchBar.Height + _liveStatus.Height + (_liveScroll.Tag is true ? _matchup.Height : 0) + _liveScroll.TotalContentHeight,
             1 => _lastHeader.Height + _lastScroll.TotalContentHeight,
-            2 => _sessHeader.Height + _summary.Height + _sessScroll.TotalContentHeight,
-            _ => _comboScroll.TotalContentHeight,
+            _ => _sessHeader.Height + _summary.Height + _sessScroll.TotalContentHeight,
         };
 
         var targetH = Math.Clamp(desired, MinimumSize.Height, maxH);
@@ -502,7 +485,7 @@ sealed partial class TacticalHudForm : Form
     internal void SelectTabForTest(int idx)
         => SelectTab(idx);
 
-    internal DarkScrollPanel ActiveScrollForTest => _activeTab switch { 0 => _liveScroll, 1 => _lastScroll, 2 => _sessScroll, _ => _comboScroll };
+    internal DarkScrollPanel ActiveScrollForTest => _activeTab switch { 0 => _liveScroll, 1 => _lastScroll, _ => _sessScroll };
 
     int CardWidth => Math.Max(S(300), ClientSize.Width - _panes[0].Padding.Horizontal);
 
