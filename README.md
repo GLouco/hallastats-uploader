@@ -71,6 +71,8 @@ for **Start with Windows**. To remove it completely: untick Start with Windows, 
      (below).
 3. **Paste the token** into the Settings window that opens, check the replay folder says *Folder found* (or press
    **Find automatically** / **Browse…**), press **Test connection**, then **Save**.
+   From v1.0.0 the app then says *Connected! Auto-uploader is active*, and its window always shows the live state: a green
+   *Watching replays folder* with the folder, or what is wrong (paused, not connected, folder not found).
 4. **Play Brawlhalla.** Each finished match uploads a few seconds after the game saves the replay, and shows up on your
    HallaStats profile once it's analysed.
 
@@ -122,7 +124,9 @@ replaces the installed copy and starts again; your token, settings and upload hi
 - `HallaStats-Uploader.exe --selftest 20` runs the watcher and uploader with no UI for 20 seconds and writes
   `selftest.json` next to the config.
 - Add `--backfill` to `--selftest` to upload the files that were already in the folder too.
-- `--test-setup <folder>` saves pictures of the setup banner and status strip.
+- `python tests/status.py <exe> <empty folder>` connects the app to a fake site on this PC by pressing its buttons, and
+  checks what the window says at each step.
+- `--test-setup <folder>` saves pictures of the setup banner and the status badge in each state.
 - `--portable` (or `--no-install`) runs the exe where it is: no copy to `%LocalAppData%` and no automatic Start with
   Windows. Builds run from `bin\Debug` / `bin\Release` or under a debugger behave the same way.
 - Set the `HALLASTATS_UPLOADER_HOME` environment variable to use a different settings folder; `SiteUrl` in its

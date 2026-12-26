@@ -424,12 +424,14 @@ sealed class TrayApp : ApplicationContext
                 (title, text) = ("Replay folder not found", $"{_cfg.ReplayFolder} doesn't exist. Pick your BrawlhallaReplays folder in Settings.");
             else if (_cfg.Paused)
                 (title, text) = ("Connected, but paused", "Untick Pause uploads in the tray menu to upload new matches.");
+            else if (!_engine.IsWatching)
+                (title, text) = ("Not watching yet", _engine.StatusText);
             else
             {
                 ok = true;
-                (title, text) = ($"Connected & watching · {AccountSummary()}", $"Play a match and it uploads by itself seconds after the replay is saved. Watching {_cfg.ReplayFolder}");
+                (title, text) = ("Connected! Auto-uploader is active", $"New replays will upload automatically, so just play. Signed in as {AccountSummary()}");
             }
-            if (_main is { IsDisposed: false, Visible: true }) _main.ShowBanner(ok, title, text);
+            if (_main is { IsDisposed: false, Visible: true, WindowState: not FormWindowState.Minimized }) _main.ShowBanner(ok, title, text);
             else _toasts.ShowSetupResult(title, text, (t, b) => _icon.ShowBalloonTip(6000, t, b, ok ? ToolTipIcon.Info : ToolTipIcon.Warning));
         });
     }
@@ -449,9 +451,8 @@ sealed class TrayApp : ApplicationContext
     void UpdateMainStatus()
     {
         if (_main == null || _main.IsDisposed) return;
-        var problem = _engine.Status == Engine.Phase.Idle ? _meError : null;
-        _main.UpdateStatus(problem == null ? _engine.Status : Engine.Phase.Error, problem == null ? _engine.StatusText : $"Not connected: {problem}", AccountSummary());
-        _main.UpdateWatching(_cfg.ReplayFolder, LastUpload(), _engine.Backfill);
+        _main.UpdateStatus(UploaderStatus.From(_engine.Status, _engine.StatusText, _cfg.ReplayFolder, AccountSummary(), _meError));
+        _main.UpdateUploads(LastUpload(), _engine.Backfill);
     }
 
     string? LastUpload()
@@ -495,7 +496,7 @@ sealed class TrayApp : ApplicationContext
         _updateItem.Text = _installing ? "Installing the update…" : _checkingUpdate ? "Checking for updates…"
             : _updater.Available is { } up ? $"Update available ({up.Version}): Install && Restart" : "Check for updates";
 
-        _icon.Icon = _badge.Get(_engine.Status);
+        _icon.Icon = _badge.Get(_engine.Status == Engine.Phase.Idle && _meError != null ? Engine.Phase.Error : _engine.Status);
         var tip = $"HallaStats Desktop · {_engine.StatusText}";
         _icon.Text = tip.Length > 63 ? tip[..63] : tip;
         UpdateMainStatus();

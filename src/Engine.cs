@@ -39,10 +39,17 @@ public sealed class Engine : IDisposable
     readonly ConcurrentDictionary<string, int> _backfill = new(StringComparer.OrdinalIgnoreCase);
     readonly object _backfillGate = new();
     readonly SemaphoreSlim _run = new(1, 1);
+    readonly object _watchGate = new();
     FileSystemWatcher? _watcher;
+    /// <summary>Since when the replay folder has been missing. Replays written after that are new matches, not old ones.</summary>
+    DateTime? _missingSince;
     System.Threading.Timer? _tick;
     int _consecutiveErrors;
     DateTime _backoffUntil = DateTime.MinValue;
+
+    public const string TokenRejected = "Token rejected";
+    /// <summary>True while Windows is reporting new files in the replay folder to us.</summary>
+    public bool IsWatching => _watcher is { EnableRaisingEvents: true };
 
     public Phase Status { get; private set; } = Phase.Idle;
     public string StatusText { get; private set; } = "Starting…";
@@ -79,19 +86,29 @@ public sealed class Engine : IDisposable
     /// <summary>(Re)creates the folder watcher after a settings change.</summary>
     public void Rewatch()
     {
-        _watcher?.Dispose();
-        _watcher = null;
-        var dir = _config().ReplayFolder;
-        if (!Directory.Exists(dir)) { Set(Phase.NoFolder, $"Replay folder not found: {dir}"); return; }
+        try { lock (_watchGate) Watch(_config().ReplayFolder); }
+        catch (Exception e) { DropWatcher(); Fail($"Can't watch the replay folder: {e.Message}", TimeSpan.FromSeconds(10)); return; }
+        Refresh();
+    }
+
+    void DropWatcher()
+    {
+        lock (_watchGate) { _watcher?.Dispose(); _watcher = null; }
+    }
+
+    void Watch(string dir)
+    {
+        DropWatcher();
+        if (!Directory.Exists(dir)) return;
         EnsureBaseline(dir);
+        _missingSince = null;
         var w = new FileSystemWatcher(dir, "*.replay") { NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size, IncludeSubdirectories = false, InternalBufferSize = 64 * 1024 };
         w.Created += (_, e) => Touch(e.FullPath);
         w.Changed += (_, e) => Touch(e.FullPath);
         w.Renamed += (_, e) => Touch(e.FullPath);
-        w.Error += (_, e) => { Log.Write($"watcher error: {e.GetException().Message}; rescanning"); _ = Task.Run(() => ScanFolder(false)); };
+        w.Error += (_, e) => { Log.Write($"watcher error: {e.GetException().Message}; rescanning"); if (e.GetException() is not InternalBufferOverflowException) DropWatcher(); _ = Task.Run(() => ScanFolder(false)); };
         w.EnableRaisingEvents = true;
         _watcher = w;
-        Refresh();
     }
 
     /// <summary>First run: every replay already in the folder is recorded and never auto-uploaded (Backfill uploads them).</summary>
@@ -100,7 +117,7 @@ public sealed class Engine : IDisposable
         var c = _config();
         if (c.BaselineDone) return;
         int n = 0;
-        foreach (var f in new DirectoryInfo(dir).EnumerateFiles("*.replay")) { _state.Baseline.Add(State.FileKey(f)); n++; }
+        foreach (var f in new DirectoryInfo(dir).EnumerateFiles("*.replay").Where(f => _missingSince == null || f.LastWriteTimeUtc < _missingSince)) { _state.Baseline.Add(State.FileKey(f)); n++; }
         _state.Save();
         c.BaselineDone = true;
         c.Save();
@@ -200,6 +217,13 @@ public sealed class Engine : IDisposable
         return f.Name;
     }
 
+    /// <summary>What keeps every upload from happening, or null.</summary>
+    static (Phase phase, string text)? Blocked(Config c) =>
+        c.Paused ? (Phase.Paused, "Paused")
+        : string.IsNullOrWhiteSpace(c.Token) ? (Phase.NeedsToken, "Paste your upload token in Settings")
+        : !Directory.Exists(c.ReplayFolder) ? (Phase.NoFolder, $"Replay folder not found: {c.ReplayFolder}")
+        : null;
+
     /// <summary>Once a second: takes settled files from the queue and uploads them in batches.</summary>
     async Task Pump()
     {
@@ -207,10 +231,20 @@ public sealed class Engine : IDisposable
         try
         {
             var c = _config();
-            if (c.Paused) { Set(Phase.Paused, "Paused"); return; }
-            if (string.IsNullOrWhiteSpace(c.Token)) { Set(Phase.NeedsToken, "Paste your upload token in Settings"); return; }
-            if (!Directory.Exists(c.ReplayFolder)) { Set(Phase.NoFolder, $"Replay folder not found: {c.ReplayFolder}"); return; }
+            if (!Directory.Exists(c.ReplayFolder))
+            {
+                _missingSince ??= DateTime.UtcNow;
+                if (_watcher != null) DropWatcher(); // it would stay silent even if the folder came back
+            }
+            if (Blocked(c) is { } b) { Set(b.phase, b.text); return; }
             if (DateTime.UtcNow < _backoffUntil) return;
+            if (!IsWatching)
+            {
+                // the folder appeared after start-up (Brawlhalla makes it with the first match), or the watcher broke
+                Rewatch();
+                if (!IsWatching) return;
+                ScanFolder(backfill: false);
+            }
             if (_pending.IsEmpty) { if (Status != Phase.Error) Set(Phase.Idle, "Watching for new replays"); return; }
 
             var ready = new List<(FileInfo f, byte[] bytes, string sha)>();
@@ -247,7 +281,7 @@ public sealed class Engine : IDisposable
         }
         catch (ApiException e) when (e.Unauthorized)
         {
-            Fail("Token rejected: make a new one on your account page and paste it in Settings", TimeSpan.FromMinutes(5));
+            Fail($"{TokenRejected}: make a new one on your account page and paste it in Settings", TimeSpan.FromMinutes(5));
         }
         catch (Exception e)
         {
@@ -313,7 +347,12 @@ public sealed class Engine : IDisposable
         Changed?.Invoke();
     }
 
-    public void Refresh() { _backoffUntil = DateTime.MinValue; Set(Phase.Idle, "Watching for new replays"); }
+    public void Refresh()
+    {
+        _backoffUntil = DateTime.MinValue;
+        var (phase, text) = Blocked(_config()) ?? (Phase.Idle, "Watching for new replays");
+        Set(phase, text);
+    }
 
     public int PendingCount => _pending.Count;
 

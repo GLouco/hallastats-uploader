@@ -253,7 +253,12 @@ sealed class SettingsForm : Form
         {
             var me = await _api.Me();
             var who = me.Profile?.Name ?? me.User?.DisplayName ?? "your account";
-            if (!IsDisposed) SetText(_result, $"Connected as {who}{(me.Profile?.Rating is int r ? $" ({r:N0} Elo)" : "")}. {(Directory.Exists(_folder.Box.Text) ? "Folder found." : "Folder NOT found.")}", OverlayTheme.AccentGreen);
+            if (IsDisposed) return;
+            var folder = _folder.Box.Text.Trim();
+            var connected = $"Connected as {who}{(me.Profile?.Rating is int r ? $" ({r:N0} Elo)" : "")}.";
+            if (!Directory.Exists(folder)) SetText(_result, $"{connected} But the replay folder below was not found.", OverlayTheme.AccentRed);
+            // the test alone changes nothing: say what is left to do
+            else SetText(_result, _cfg.Token == old && folder == _cfg.ReplayFolder ? $"{connected} Folder found." : $"{connected} Folder found. Press Save to start uploading.", OverlayTheme.AccentGreen);
         }
         catch (Exception e)
         {

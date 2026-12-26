@@ -162,14 +162,14 @@ static class VisualTests
         using (var main = new MainForm(() => cfg, _ => { }, () => { }, () => { }, () => { }, () => { }, () => { }))
         {
             main.ClientSize = new Size(1200, 720);
-            main.UpdateStatus(Engine.Phase.Idle, "Watching for new replays", "GLouco · 2,062 Elo · 6W-1L (+48)");
-            main.UpdateWatching(folder, "[10.02] Brawlhaven (3) (24 Dec 14:32)", null);
+            main.UpdateStatus(UploaderStatus.From(Engine.Phase.Idle, "", folder, "GLouco · 2,062 Elo · 6W-1L (+48)", null));
+            main.UpdateUploads("[10.02] Brawlhaven (3) (24 Dec 14:32)", null);
             main.Show();
             Shot(main, "main_loading");
             main.ShowUpdate("v1.0.1");
             main.ShowBanner(false, "Replay folder not found", "HallaStats can't find BrawlhallaReplays. Open Settings and choose the folder.");
-            main.UpdateStatus(Engine.Phase.NoFolder, "Replay folder not found", null);
-            main.UpdateWatching(folder, null, new BackfillProgress(1240, 280, 30, 2));
+            main.UpdateStatus(UploaderStatus.From(Engine.Phase.NoFolder, "", folder, null, null));
+            main.UpdateUploads(null, new BackfillProgress(1240, 280, 30, 2));
             Shot(main, "main_banners");
             main.ForceClose();
         }
@@ -375,6 +375,41 @@ static class VisualTests
             } && cfg.ScoutHotkey == HotkeyManager.FormatKeys(Keys.Control | Keys.Shift | Keys.F5));
         }
 
+        // The badge says "Watching" only while the folder really is watched
+        {
+            var dir = Path.Combine(Config.Home, "status-test", "BrawlhallaReplays");
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            var cfg = new Config { Token = "", ReplayFolder = dir, SiteUrl = "http://127.0.0.1:9" };
+            var state = new State();
+            using var engine = new Engine(() => cfg, state);
+            string Now(string? account = "Me", string? error = null) => UploaderStatus.From(engine.Status, engine.StatusText, dir, account, error).Badge;
+            engine.Start();
+            Check("no token: not connected", Now() == "Not connected");
+            cfg.Token = "hsu_test";
+            engine.Refresh();
+            Check("no folder: says so at once, also after a refresh", Now() == "Replay folder not found" && !engine.IsWatching);
+            Pump(1500);
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "old.replay"), "old");
+            File.SetLastWriteTimeUtc(Path.Combine(dir, "old.replay"), DateTime.UtcNow.AddDays(-3));
+            File.WriteAllText(Path.Combine(dir, "first.replay"), "new");
+            Pump(2500);
+            Check("folder made by the first match: now really watching", Now() == "Watching replays folder" && engine.IsWatching);
+            Check($"that first match is queued, an old replay is not ({engine.PendingCount})", engine.PendingCount == 1 && state.Baseline.Count == 1);
+            Check("token not confirmed yet: connecting", Now(null) == "Connecting…");
+            Check("token refused: not connected", Now(null, "Token rejected") == "Not connected");
+            cfg.Paused = true;
+            engine.Refresh();
+            Check("paused: says so", Now() == "Uploads paused");
+            Directory.Delete(dir, true);
+            cfg.Paused = false;
+            Pump(2500);
+            Check("folder deleted: stops saying it watches", Now() == "Replay folder not found" && !engine.IsWatching);
+            Directory.CreateDirectory(dir);
+            Pump(2500);
+            Check("folder back: watching again", engine.IsWatching);
+        }
+
         File.WriteAllText(Path.Combine(_out, "checks.txt"), log.ToString());
         return failed == 0 ? 0 : 1;
     }
@@ -452,8 +487,8 @@ static class VisualTests
         using (var main = new MainForm(() => cfg, _ => { }, () => { }, () => { }, () => { }, () => { }, () => { }))
         {
             main.ClientSize = new Size(1280, 780);
-            main.UpdateStatus(Engine.Phase.Idle, "Watching for new replays", "GLouco · 2,062 Elo · 6W-1L (+48)");
-            main.UpdateWatching(@"C:\Users\You\BrawlhallaReplays", "[10.02] Brawlhaven (3) (24 Dec 14:32)", null);
+            main.UpdateStatus(UploaderStatus.From(Engine.Phase.Idle, "", @"C:\Users\You\BrawlhallaReplays", "GLouco · 2,062 Elo · 6W-1L (+48)", null));
+            main.UpdateUploads("[10.02] Brawlhaven (3) (24 Dec 14:32)", null);
             main.ShowAndNavigate("/");
             Pump(14_000);
             Shot(main, "main_loaded");

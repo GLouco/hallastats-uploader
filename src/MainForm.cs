@@ -19,13 +19,11 @@ sealed class MainForm : Form
     readonly Action _onInstallUpdate;
 
     readonly BufferedPanel _bar = new() { Dock = DockStyle.Top, BackColor = OverlayTheme.BgHeader };
-    readonly BufferedPanel _statusDot = new() { BackColor = OverlayTheme.BgHeader };
-    readonly Label _statusLabel = MakeLabel(OverlayTheme.TextMuted);
+    readonly StatusBadge _status = new();
     readonly RoundedButton _btnHud = new() { Text = "Tactical HUD" };
     readonly RoundedButton _btnCodex = new() { Text = "Combos" };
     readonly RoundedButton _btnReload = new() { Text = "Reload" };
     readonly RoundedButton _btnSettings = new() { Text = "Settings" };
-    Color _statusColor = OverlayTheme.AccentGreen;
 
     readonly Banner _banner = new();
     readonly RoundedButton _btnDismiss = new() { Text = "Dismiss" };
@@ -81,17 +79,6 @@ sealed class MainForm : Form
 
         // Top bar: what the uploader is doing on the left, the tools on the right
         _bar.Paint += (_, e) => OverlayTheme.Line(e.Graphics, 0, _bar.Height - 1, _bar.Width, _bar.Height - 1);
-        _statusDot.Paint += (_, e) =>
-        {
-            OverlayTheme.Prepare(e.Graphics);
-            var d = 8f * OverlayTheme.Scale(this);
-            var c = _statusDot.Width / 2f;
-            using var halo = new SolidBrush(Color.FromArgb(50, _statusColor));
-            using var dot = new SolidBrush(_statusColor);
-            e.Graphics.FillEllipse(halo, c - d * 0.9f, c - d * 0.9f, d * 1.8f, d * 1.8f);
-            e.Graphics.FillEllipse(dot, c - d / 2f, c - d / 2f, d, d);
-        };
-        _statusLabel.Text = "Watching for new replays";
         _btnHud.Click += (_, _) => _onOpenOverlay();
         _btnCodex.Click += (_, _) => _onOpenCodex();
         _btnReload.Click += (_, _) => Reload();
@@ -100,7 +87,7 @@ sealed class MainForm : Form
         _tips.SetToolTip(_btnSettings, "Token, replay folder and hotkeys");
         _btnHud.MouseEnter += (_, _) => _tips.SetToolTip(_btnHud, WithKey("Show or hide the Tactical HUD", _getConfig().HudHotkey));
         _btnCodex.MouseEnter += (_, _) => _tips.SetToolTip(_btnCodex, WithKey("Show or hide the combo codex", _getConfig().CodexHotkey));
-        _bar.Controls.AddRange([_statusDot, _statusLabel, _btnHud, _btnCodex, _btnReload, _btnSettings]);
+        _bar.Controls.AddRange([_status, _btnHud, _btnCodex, _btnReload, _btnSettings]);
         _bar.Layout += (_, _) => LayoutBar();
 
         _splash = new SplashPanel(Reload);
@@ -119,7 +106,7 @@ sealed class MainForm : Form
         _tips.SetToolTip(_btnLater, "Hide this. The tray menu can still install it.");
         _update.SetButtons(_btnLater, _btnInstall);
 
-        // Always there: the watched folder, the last upload, and older-replay progress
+        // Always there: the last upload, and older-replay progress
         _strip.Paint += (_, e) => OverlayTheme.Line(e.Graphics, 0, 0, _strip.Width, 0);
         _btnExisting.Click += (_, _) => _onUploadExisting();
         _tips.SetToolTip(_btnExisting, "Upload replays from before you set up the app");
@@ -160,9 +147,8 @@ sealed class MainForm : Form
         var s = OverlayTheme.Scale(this);
         var wa = (IsHandleCreated ? Screen.FromControl(this) : Screen.PrimaryScreen ?? Screen.AllScreens[0]).WorkingArea;
         MinimumSize = new Size(Math.Min(S(860), wa.Width), Math.Min(S(560), wa.Height));
-        _bar.Height = S(48);
+        _bar.Height = S(54);
         _strip.Height = S(40);
-        _statusLabel.Font = OverlayTheme.F(Face.Semi, OverlayTheme.SizeBody, s);
         _stripLabel.Font = OverlayTheme.F(Face.Text, OverlayTheme.SizeSmall, s);
         _banner.ApplyScale(s);
         _update.ApplyScale(s);
@@ -179,8 +165,7 @@ sealed class MainForm : Form
             b.Location = new Point(x, (_bar.Height - b.Height) / 2);
             x -= S(6);
         }
-        _statusDot.SetBounds(S(14), (_bar.Height - S(18)) / 2, S(18), S(18));
-        _statusLabel.SetBounds(_statusDot.Right + S(6), 0, Math.Max(50, x - _statusDot.Right - S(12)), _bar.Height);
+        _status.SetBounds(S(12), 0, Math.Max(50, x - S(20)), _bar.Height - 1);
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -196,6 +181,60 @@ sealed class MainForm : Form
         PerformLayout();
         LayoutBar();
         Invalidate(true);
+    }
+
+    /// <summary>The live state of the auto-uploader: a coloured pill, then the account and the watched folder (or the way out of a problem).</summary>
+    sealed class StatusBadge : BufferedPanel
+    {
+        UploaderStatus _now = new(UploaderStatus.Tone.Off, "Starting…", "", "");
+
+        public StatusBadge()
+        {
+            BackColor = OverlayTheme.BgHeader;
+            AccessibleRole = AccessibleRole.StatusBar;
+        }
+
+        public void Set(UploaderStatus status)
+        {
+            if (_now == status) return;
+            _now = status;
+            AccessibleName = $"{status.Badge}. {status.Title}. {status.Detail}";
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            OverlayTheme.Prepare(g);
+            var s = OverlayTheme.Scale(this);
+            var color = _now.Color switch
+            {
+                UploaderStatus.Tone.Good => OverlayTheme.AccentGreen,
+                UploaderStatus.Tone.Busy => OverlayTheme.AccentCyan,
+                UploaderStatus.Tone.Bad => OverlayTheme.AccentRed,
+                _ => OverlayTheme.TextMuted,
+            };
+            var font = OverlayTheme.F(Face.Semi, OverlayTheme.SizeBody, s);
+            var (h, dot) = (30f * s, 9f * s);
+            var pill = new RectangleF(1, (Height - h) / 2f, OverlayTheme.Width(g, _now.Badge, font) + 42f * s, h);
+            using (var path = OverlayTheme.RoundedRect(pill, h / 2f))
+            using (var fill = new SolidBrush(Color.FromArgb(38, color)))
+            using (var edge = new Pen(Color.FromArgb(150, color), Math.Max(1f, s)))
+            {
+                g.FillPath(fill, path);
+                g.DrawPath(edge, path);
+            }
+            using (var brush = new SolidBrush(color)) g.FillEllipse(brush, pill.X + 13f * s, pill.Y + (h - dot) / 2f, dot, dot);
+            OverlayTheme.Text(g, _now.Badge, font, OverlayTheme.TextPrimary, new RectangleF(pill.X + 29f * s, pill.Y, pill.Width - 29f * s, h));
+
+            var left = (int)(pill.Right + 12f * s);
+            var w = Width - left;
+            if (w < 40 * s) return;
+            const TextFormatFlags line = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding;
+            var isPath = _now.Detail.Contains('\\');
+            TextRenderer.DrawText(g, _now.Title, OverlayTheme.F(Face.Semi, OverlayTheme.SizeSmall, s), new Rectangle(left, (int)(9 * s), w, (int)(18 * s)), OverlayTheme.TextPrimary, line | TextFormatFlags.EndEllipsis);
+            TextRenderer.DrawText(g, _now.Detail, OverlayTheme.F(Face.Text, OverlayTheme.SizeSmall, s), new Rectangle(left, (int)(27 * s), w, (int)(18 * s)), OverlayTheme.TextMuted, line | (isPath ? TextFormatFlags.PathEllipsis : TextFormatFlags.EndEllipsis));
+        }
     }
 
     /// <summary>A message across the window: a coloured edge, a title, a line of text and its buttons.</summary>
@@ -270,28 +309,21 @@ sealed class MainForm : Form
         }
     }
 
-    public void UpdateStatus(Engine.Phase phase, string text, string? accountSummary)
+    public void UpdateStatus(UploaderStatus status)
     {
         if (IsDisposed) return;
-        _statusColor = phase switch
-        {
-            Engine.Phase.Uploading => OverlayTheme.AccentCyan,
-            Engine.Phase.Paused => OverlayTheme.TextDim,
-            Engine.Phase.Error or Engine.Phase.NeedsToken or Engine.Phase.NoFolder => OverlayTheme.AccentRed,
-            _ => OverlayTheme.AccentGreen,
-        };
-        _statusDot.Invalidate();
-        _statusLabel.Text = string.IsNullOrWhiteSpace(accountSummary) ? text : $"{text}  ·  {accountSummary}";
+        _status.Set(status);
+        _tips.SetToolTip(_status, $"{status.Title}\n{status.Detail}");
     }
 
-    /// <summary>The bottom strip: which folder is watched and what was uploaded last (or how far a bulk upload is).</summary>
-    public void UpdateWatching(string folder, string? lastUpload, BackfillProgress? bulk)
+    /// <summary>The bottom strip: what was uploaded last, or how far a bulk upload is.</summary>
+    public void UpdateUploads(string? lastUpload, BackfillProgress? bulk)
     {
         if (IsDisposed) return;
         var running = bulk is { Running: true };
         _stripLabel.Text = running
             ? $"Uploading existing replays: {bulk!.Done:N0} of {bulk.Total:N0}  ·  {bulk.Uploaded:N0} uploaded, {bulk.Already:N0} already on HallaStats, {bulk.Skipped:N0} skipped"
-            : $"{(Directory.Exists(folder) ? "Watching" : "Folder not found:")} {folder}  ·  {(lastUpload == null ? "No uploads from this PC yet" : $"Last upload: {lastUpload}")}";
+            : lastUpload == null ? "No uploads from this PC yet" : $"Last upload: {lastUpload}";
         _tips.SetToolTip(_stripLabel, _stripLabel.Text);
         _btnExisting.Text = running ? "Stop" : "Upload existing replays…";
         _strip.PerformLayout();
