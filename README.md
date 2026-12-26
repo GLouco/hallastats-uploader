@@ -26,7 +26,8 @@ timeline, Match Score, habits).
 - **From v1.0.0** it can also open HallaStats in its own window, show overlays on top of the game, and scout opponents:
   while Brawlhalla is in front it looks at small parts of the screen to read the player names on the loading screen and
   notice the result screen. The pictures stay in memory and are never saved or uploaded; the names are sent to
-  `https://hallastats.app` to look up their stats. Settings turns auto-scouting and the result panels off.
+  `https://hallastats.app` to look up their stats. The text that was read is kept in `scout-log.txt` in the app's own folder on
+  your PC, to find out why a name came out wrong. Settings turns auto-scouting and the result panels off.
 
 ## Security & privacy
 

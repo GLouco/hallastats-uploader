@@ -32,8 +32,9 @@ static class VsDetector
         new(0.746f, 0.268f, 0.160f, 0.112f), // Slot 3: Right-Outer (Team B)
     ];
 
-    public sealed record CardScan(int Slot, string? PlayerName, string? LegendName, List<string> RawLines);
-    public sealed record OpponentScan(string Name, string? Legend);
+    public sealed record CardScan(int Slot, string? PlayerName, string? LegendName, List<string> RawLines, bool Seen = true, bool Sure = true);
+    /// <summary>Name is empty when the card is there but its name could not be read. Sure = most looks at the card agreed on the name.</summary>
+    public sealed record OpponentScan(string Name, string? Legend, bool Sure = true);
     public sealed record DetectionResult(
         bool IsLoadingScreen,
         bool Is2v2,
@@ -124,20 +125,88 @@ static class VsDetector
         }
     }
 
-    /// <summary>Re-captures and OCRs only the player card ROIs (used for 400ms fade-in retries).</summary>
-    public static async Task<DetectionResult> ScanCardsLiveAsync(Rectangle viewport16x9, bool is2v2, string headerText, string? selfName)
+    const int MaxLooks = 7;
+    static readonly TimeSpan LooksDeadline = TimeSpan.FromSeconds(3), BetweenLooks = TimeSpan.FromMilliseconds(120);
+
+    /// <summary>Reads the cards over several frames of the loading screen, for as long as it is there (see CardVotes).</summary>
+    public static Task<DetectionResult> ScanCardsLiveAsync(Rectangle viewport16x9, bool is2v2, string headerText, string? selfName)
+    {
+        var vp = viewport16x9;
+        return ScanCardsAsync(is2v2, headerText, selfName,
+            (r, _) => ScreenCapture.CaptureRegion(WindowMonitor.NormToPixels(vp, r.X, r.Y, r.W, r.H)),
+            async look =>
+            {
+                if (look == 0) return true;
+                await Task.Delay(BetweenLooks);
+                if (!WindowMonitor.TryGetForegroundBrawlhalla(out _, out vp)) return false;
+                using var header = ScreenCapture.CaptureRegion(WindowMonitor.NormToPixels(vp, HeaderRoi.X, HeaderRoi.Y, HeaderRoi.W, HeaderRoi.H));
+                return HasDarkNavyStrip(header, 0.22);
+            });
+    }
+
+    /// <param name="grab">The picture of a card header in this look.</param>
+    /// <param name="hasFrame">Waits for the next look. False = the loading screen is gone: what was read so far has to do.</param>
+    public static async Task<DetectionResult> ScanCardsAsync(bool is2v2, string headerText, string? selfName, Func<NormRect, int, Bitmap> grab, Func<int, Task<bool>> hasFrame)
     {
         var rois = is2v2 ? Cards2v2 : Cards1v1;
-        var cards = new List<CardScan>(rois.Length);
-        for (var i = 0; i < rois.Length; i++)
+        var half = rois.Length / 2;
+        var votes = rois.Select(_ => new CardVotes()).ToArray();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var looks = 0;
+        for (; looks < MaxLooks && (looks == 0 || clock.Elapsed < LooksDeadline); looks++)
         {
-            using var cardBmp = ScreenCapture.CaptureRegion(WindowMonitor.NormToPixels(viewport16x9, rois[i].X, rois[i].Y, rois[i].W, rois[i].H));
-            var (ign, legend, raw) = await NameOcr.ExtractCardAsync(cardBmp);
-            cards.Add(new CardScan(i, ign, legend, raw));
+            var look = looks;
+            if (!await hasFrame(look)) break;
+            if (!is2v2 && votes.All(v => v.Legend == null) && !await HasLegendAsync(Cards1v1, r => grab(r, look)) && await HasLegendAsync(Cards2v2, r => grab(r, look)))
+            {
+                // the header was read without its "2V2": the cards themselves show which screen it is
+                is2v2 = true;
+                rois = Cards2v2;
+                half = rois.Length / 2;
+                votes = rois.Select(_ => new CardVotes()).ToArray();
+            }
+            // once your own card is found, your side no longer needs reading
+            var self = Array.FindIndex(votes, v => NamesMatch(v.Name, selfName));
+            for (var i = 0; i < rois.Length; i++)
+            {
+                if (votes[i].Settled || (self >= 0 && i / half == self / half)) continue;
+                using var card = grab(rois[i], looks);
+                votes[i].Add(await NameOcr.ReadCardAsync(card, looks));
+            }
+            self = Array.FindIndex(votes, v => NamesMatch(v.Name, selfName));
+            var other = self >= 0 && self < half ? 1 : self >= half ? 0 : 1;
+            if (votes.Where((_, i) => i / half == other).All(v => v.Settled)) { looks++; break; }
         }
 
+        var cards = votes.Select((v, i) => new CardScan(i, v.Name, v.Legend, v.Looks.SelectMany(l => l.Raw).ToList(), v.Seen, v.Sure)).ToList();
+        LogLooks(headerText, votes, looks, clock.ElapsedMilliseconds);
         var opponents = PickOpponents(cards, is2v2, selfName);
-        return new DetectionResult(true, is2v2, headerText, cards, opponents, opponents.Select(o => o.Name).ToList());
+        return new DetectionResult(true, is2v2, headerText, cards, opponents, opponents.Where(o => o.Name.Length > 0).Select(o => o.Name).ToList());
+    }
+
+    static async Task<bool> HasLegendAsync(NormRect[] rois, Func<NormRect, Bitmap> grab)
+    {
+        foreach (var r in rois)
+        {
+            using var card = grab(r);
+            if ((await NameOcr.ReadCardAsync(card, 0)).Legend != null) return true;
+        }
+        return false;
+    }
+
+    /// <summary>What was read, line by line with its height on the card, so a wrong name can be explained afterwards. Only on this PC.</summary>
+    static void LogLooks(string header, CardVotes[] votes, int looks, long ms)
+    {
+        var sb = new System.Text.StringBuilder($"{header} ({looks} looks, {ms} ms)");
+        for (var i = 0; i < votes.Length; i++)
+        {
+            var v = votes[i];
+            if (v.Looks.Count == 0) continue;
+            sb.Append($"{Environment.NewLine}  card {i + 1}: {(v.Name is { } n ? $"\"{n}\" {v.Votes}/{v.Looks.Count}" : v.Seen ? "name not readable" : "nothing read")}, legend {v.Legend ?? "?"}");
+            foreach (var same in v.Looks.Select((l, k) => (k, Text: string.Join(" | ", l.Raw))).GroupBy(x => x.Text))
+                sb.Append($"{Environment.NewLine}    look {string.Join(",", same.Select(x => x.k + 1))}: {(same.Key.Length == 0 ? "(no text)" : same.Key)}");
+        }
+        Log.Scout(sb.ToString());
     }
 
     /// <summary>Offline verification entry point: runs exact same ROI cropping + dark pre-check + OCR pipeline on a saved screenshot.</summary>
@@ -157,17 +226,8 @@ static class VsDetector
         if (!IsLoadingHeader(headerText, out var is2v2))
             return new DetectionResult(false, false, headerText, new(), new(), new());
 
-        var rois = is2v2 ? Cards2v2 : Cards1v1;
-        var cards = new List<CardScan>(rois.Length);
-        for (var i = 0; i < rois.Length; i++)
-        {
-            using var cardBmp = ScreenCapture.CropFromBitmap(fullImage, WindowMonitor.NormToPixels(vp, rois[i].X, rois[i].Y, rois[i].W, rois[i].H));
-            var (ign, legend, raw) = await NameOcr.ExtractCardAsync(cardBmp);
-            cards.Add(new CardScan(i, ign, legend, raw));
-        }
-
-        var opponents = PickOpponents(cards, is2v2, selfName);
-        return new DetectionResult(true, is2v2, headerText, cards, opponents, opponents.Select(o => o.Name).ToList());
+        return await ScanCardsAsync(is2v2, headerText, selfName,
+            (r, _) => ScreenCapture.CropFromBitmap(fullImage, WindowMonitor.NormToPixels(vp, r.X, r.Y, r.W, r.H)), _ => Task.FromResult(true));
     }
 
     public static bool IsLoadingHeader(string? headerText, out bool is2v2)
@@ -206,9 +266,9 @@ static class VsDetector
         for (var i = start; i < end; i++)
         {
             var name = cards[i].PlayerName;
-            if (string.IsNullOrWhiteSpace(name)) continue;
+            if (!cards[i].Seen) continue;
             if (!string.IsNullOrWhiteSpace(selfName) && NamesMatch(name, selfName)) continue;
-            results.Add(new OpponentScan(name, cards[i].LegendName));
+            results.Add(new OpponentScan(name ?? "", cards[i].LegendName, cards[i].Sure || name == null));
         }
         return results;
     }
@@ -223,7 +283,7 @@ static class VsDetector
         return Levenshtein(x, y) <= (Math.Min(x.Length, y.Length) >= 6 ? 2 : 1);
     }
 
-    static int Levenshtein(string s, string t)
+    public static int Levenshtein(string s, string t)
     {
         var d = new int[s.Length + 1, t.Length + 1];
         for (var i = 0; i <= s.Length; i++) d[i, 0] = i;

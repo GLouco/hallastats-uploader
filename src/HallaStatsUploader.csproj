@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>HallaStatsUploader</AssemblyName>
     <RootNamespace>HallaStatsUploader</RootNamespace>
-    <Version>1.0.0</Version>
+    <Version>1.0.1</Version>
     <Product>HallaStats Desktop</Product>
     <Description>HallaStats Desktop companion app: embedded HallaStats dashboard, borderless hotkey overlay, post-match grade toasts, and silent replay auto-uploader. Never touches Brawlhalla.</Description>
     <ApplicationIcon>app.ico</ApplicationIcon>

@@ -291,7 +291,9 @@ sealed class PodiumOverlayForm : IDisposable
     {
         var y = r.Y;
         var known = p is { Found: true };
-        var name = p != null ? OpponentCard.DisplayName(p) : _recap?.OpponentName ?? "Opponent";
+        // after the match the replay has the real name: better than text that matched nobody
+        var fromReplay = single && !string.IsNullOrWhiteSpace(_recap?.OpponentName) ? _recap!.OpponentName : null;
+        var name = p is { Found: false } && fromReplay != null ? fromReplay : p != null ? OpponentCard.DisplayName(p) : _recap?.OpponentName ?? "Opponent";
         var played = single && !string.IsNullOrWhiteSpace(_recap?.OpponentLegend) ? _recap!.OpponentLegend : p?.CurrentLegend;
         var playedIcon = single && !string.IsNullOrWhiteSpace(_recap?.OpponentLegendIconUrl) ? _recap!.OpponentLegendIconUrl : p?.CurrentLegendIconUrl;
         var headH = 60f * s;
@@ -325,7 +327,7 @@ sealed class PodiumOverlayForm : IDisposable
 
             if (!known)
             {
-                var sub = string.IsNullOrWhiteSpace(played) ? "New to HallaStats" : $"{played}, new to HallaStats";
+                var sub = string.IsNullOrWhiteSpace(played) ? "No stats for this player" : $"{played}, no stats for this player";
                 OverlayTheme.Text(g, sub, OverlayTheme.F(Face.Text, OverlayTheme.SizeBody, s), OverlayTheme.TextMuted, new RectangleF(x, y + 28f * s, r.Right - x, 20f * s));
             }
             else

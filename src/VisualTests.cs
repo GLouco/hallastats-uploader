@@ -9,7 +9,7 @@ namespace HallaStatsUploader;
 
 /// <summary>
 /// --test-ui &lt;outDir&gt; [group]: renders every window of the app with sample data so a UI change can be compared before / after.
-/// Groups run on their own (podium, scout, hud, windows, web, or all), so they can be started side by side. The session tab reads
+/// Groups run on their own (podium, scout, hud, windows, web, checks, ocr, or all), so they can be started side by side. The session tab reads
 /// from a small server inside this process: no token, no upload and no write to the live site. Only the "web" group opens the site itself.
 /// </summary>
 static class VisualTests
@@ -35,6 +35,7 @@ static class VisualTests
         if (Want("hud")) Hud();
         if (Want("windows")) Windows();
         if (group == "checks") return Checks();
+        if (group == "ocr") return ScoutTests.Run(outDir);
         if (group == "web") Web();
         if (group == "offline") Broken("offline");
         if (group == "nowebview")
@@ -116,6 +117,8 @@ static class VisualTests
         Case("notfound", [NotFound()], Vp1080);
         Case("sparse", [Sparse()], Vp1080);
         Case("mixed", [NotFound(), Gold()], Vp1080);
+        Case("unreadable", [Unreadable(), NotFound("Dizz-yDolphin*4")], Vp1080);
+        Case("notfound_short", [NotFound("Sia")], Vp1080);
         Case("720p", [Valhallan(), NonLatin()], new Rectangle(0, 0, 1280, 720));
         Case("real", [Brynn(), TezcaPlayer()], Vp1080);
         Case("1440p", [Gold()], new Rectangle(0, 0, 2560, 1440));
@@ -565,9 +568,10 @@ static class VisualTests
 
     static ScoutPlayer Sparse() => new() { QueryName = "newbie", Name = "newbie", Found = true, GamesPlayed = 3 };
 
-    static ScoutPlayer NotFound() => new()
+    static ScoutPlayer Unreadable() => new() { CurrentLegend = "Morgwyn" };
+    static ScoutPlayer NotFound(string read = "ʟᴏɴɢ ᴜɴᴋɴᴏᴡɴ ᴘʟᴀʏᴇʀ ɴᴀᴍᴇ 1234567") => new()
     {
-        QueryName = "ʟᴏɴɢ ᴜɴᴋɴᴏᴡɴ ᴘʟᴀʏᴇʀ ɴᴀᴍᴇ 1234567", Found = false, CurrentLegend = "Koji", CurrentLegendIconUrl = Icon("koji"),
+        QueryName = read, Found = false, CurrentLegend = "Koji", CurrentLegendIconUrl = Icon("koji"),
     };
 
     static SessionResult Session() => new()

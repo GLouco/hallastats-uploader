@@ -2,7 +2,7 @@ namespace HallaStatsUploader.Scout;
 
 /// <summary>
 /// Orchestrates EAC-safe foreground Brawlhalla monitoring (450ms fast polling with near-0% CPU dark-strip pre-check):
-///   - Loading screen auto-scout with 4x 400ms fade-in retries, 2-miss (~0.9s) end trigger for crisp 3s auto-hide,
+///   - Loading screen auto-scout that votes over several frames (CardVotes), 2-miss (~0.9s) end trigger for crisp 3s auto-hide,
 ///     and fast 4s gone cooldown reset for back-to-back queues.
 ///   - Post-match podium detection with 8s minimum grace window, 4-consecutive-miss (~2s) hide hysteresis,
 ///     25s readable extension when recap completes, and immediate hide on any new LOADING screen.
@@ -155,25 +155,9 @@ sealed class ScoutController : IDisposable
             return;
 
         var self = _getSelf();
-        VsDetector.DetectionResult? det = null;
-
-        // If "LOADING" is detected during fade-in and frame 1 returns 0 opponents, retry every 400ms up to 4 attempts
-        for (var attempt = 1; attempt <= 4; attempt++)
-        {
-            if (_disposed) return;
-            det = await VsDetector.ScanCardsLiveAsync(vp, is2v2, headerText, self.Name);
-            _lastLoadingSeenUtc = DateTime.UtcNow;
-            if (det.Opponents.Count > 0) break;
-            if (attempt < 4)
-            {
-                await Task.Delay(400);
-                if (!WindowMonitor.TryGetForegroundBrawlhalla(out _, out vp)) return;
-                using var checkBmp = ScreenCapture.CaptureRegion(WindowMonitor.NormToPixels(vp, VsDetector.HeaderRoi.X, VsDetector.HeaderRoi.Y, VsDetector.HeaderRoi.W, VsDetector.HeaderRoi.H));
-                if (!VsDetector.HasDarkNavyStrip(checkBmp, 0.22)) return;
-            }
-        }
-
-        if (det == null || det.Opponents.Count == 0) return;
+        var det = await VsDetector.ScanCardsLiveAsync(vp, is2v2, headerText, self.Name);
+        _lastLoadingSeenUtc = DateTime.UtcNow;
+        if (_disposed || det.Opponents.Count == 0) return; // nothing on the cards yet: the next tick looks again
         await ExecuteScoutAsync(det.Opponents, det.Is2v2, vp, self);
     }
 
@@ -303,7 +287,7 @@ sealed class ScoutController : IDisposable
                 return (false, "Loading screen detected, but no opponent names could be read.");
 
             await ExecuteScoutAsync(det.Opponents, det.Is2v2, vp, self);
-            return (true, $"Scouted {string.Join(", ", det.OpponentNames)}");
+            return (true, det.OpponentNames.Count == 0 ? "The opponent's name could not be read." : $"Scouted {string.Join(", ", det.OpponentNames)}");
         }
         catch (Exception ex)
         {
@@ -351,7 +335,7 @@ sealed class ScoutController : IDisposable
     async Task ExecuteScoutAsync(List<VsDetector.OpponentScan> opponents, bool is2v2, Rectangle viewport, (string? Name, string? Region, int? Elo) self)
     {
         _lastScoutUtc = DateTime.UtcNow;
-        var summary = string.Join(", ", opponents.Select(o => string.IsNullOrWhiteSpace(o.Legend) ? o.Name : $"{o.Name} ({o.Legend})"));
+        var summary = string.Join(", ", opponents.Select(o => $"{(o.Name.Length == 0 ? "(name not readable)" : o.Name + (o.Sure ? "" : " ?"))}{(string.IsNullOrWhiteSpace(o.Legend) ? "" : $" ({o.Legend})")}"));
         Log.Write($"scout: detected {(is2v2 ? "2v2" : "1v1")} opponents [{summary}]");
         var players = await ScoutWithOcrFallbackAsync(_api, opponents, self.Region, self.Elo);
         LastPlayers = players;
@@ -370,24 +354,33 @@ sealed class ScoutController : IDisposable
         string? region,
         int? selfElo)
     {
-        var res = await api.ScoutAsync(opponents.Select(o => o.Name), opponents.Select(o => o.Legend), region, selfElo);
-        var players = res.Players;
-        for (var i = 0; i < players.Count; i++)
+        var named = opponents.Where(o => o.Name.Length > 0).ToList();
+        var known = named.Count == 0 ? [] : (await api.ScoutAsync(named.Select(o => o.Name), named.Select(o => o.Legend), region, selfElo)).Players;
+        var players = new List<ScoutPlayer>();
+        foreach (var o in opponents)
         {
-            if (players[i].Found) continue;
-            var fallbacks = NameOcr.GenerateOcrFallbacks(players[i].QueryName);
-            if (fallbacks.Count == 0) continue;
-            var leg = i < opponents.Count ? opponents[i].Legend : null;
-            try
+            var p = o.Name.Length == 0 ? null : known.FirstOrDefault(k => string.Equals(k.QueryName.Trim(), o.Name.Trim(), StringComparison.OrdinalIgnoreCase));
+            p ??= new ScoutPlayer { QueryName = o.Name, CurrentLegend = LegendTitle(o.Legend) };
+            if (!p.Found && o.Name.Length > 0 && NameOcr.GenerateOcrFallbacks(o.Name) is { Count: > 0 } fallbacks)
             {
-                var retry = await api.ScoutAsync(fallbacks, fallbacks.Select(_ => leg), region, selfElo);
-                var hit = retry.Players.FirstOrDefault(p => p.Found);
-                if (hit != null) players[i] = hit;
+                try
+                {
+                    var retry = await api.ScoutAsync(fallbacks, fallbacks.Select(_ => o.Legend), region, selfElo);
+                    // found under a spelling nobody read: never a sure match
+                    if (retry.Players.FirstOrDefault(x => x.Found) is { } hit) { hit.Ambiguous = true; p = hit; }
+                }
+                catch { }
             }
-            catch { }
+            // looks that disagreed are a doubt, unless a player with exactly this longer name exists: a misreading would not hit one
+            if (p.Found && !o.Sure && !(o.Name.Length >= 8 && string.Equals(p.Name?.Trim(), o.Name.Trim(), StringComparison.OrdinalIgnoreCase))) p.Ambiguous = true;
+            players.Add(p);
         }
         return players;
     }
+
+    /// <summary>"WU SHANG" as the site writes it, for a card the site was not asked about.</summary>
+    static string? LegendTitle(string? legend) =>
+        string.IsNullOrWhiteSpace(legend) ? null : System.Globalization.CultureInfo.InvariantCulture.TextInfo.ToTitleCase(legend.ToLowerInvariant());
 
     public void Dispose()
     {

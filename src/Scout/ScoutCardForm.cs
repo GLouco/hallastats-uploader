@@ -128,7 +128,7 @@ sealed class ScoutCardForm : PassiveOverlayWindow
     /// <summary>The one remark that matters most. Doubt about who it is comes first: it puts everything else in question.</summary>
     static (string Text, Color Color) Note(ScoutPlayer p, bool teams)
     {
-        if (!p.Found) return ("New to HallaStats", OverlayTheme.TextMuted);
+        if (!p.Found) return (OpponentCard.UnmatchedNote(p), OverlayTheme.TextMuted);
         if (p.Ambiguous) return ("Shared name, may be someone else", OverlayTheme.TextMuted);
         bool Has(string tag) => p.Tags.Any(t => t.Contains(tag, StringComparison.OrdinalIgnoreCase));
         if (Has("SMURF")) return ("Could be a smurf", OverlayTheme.AccentRed);

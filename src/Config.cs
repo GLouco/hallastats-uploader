@@ -152,13 +152,18 @@ static class AtomicFile
 static class Log
 {
     static readonly object Gate = new();
-    public static void Write(string msg)
+    public static void Write(string msg) => Append("log.txt", msg);
+
+    /// <summary>Everything read from the loading screens. Its own file, so it does not push the rest out of log.txt.</summary>
+    public static void Scout(string msg) => Append("scout-log.txt", msg);
+
+    static void Append(string file, string msg)
     {
         try
         {
             lock (Gate)
             {
-                var path = Path.Combine(Config.Home, "log.txt");
+                var path = Path.Combine(Config.Home, file);
                 if (File.Exists(path) && new FileInfo(path).Length > 512 * 1024) File.Move(path, path + ".old", overwrite: true);
                 File.AppendAllText(path, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {msg}{Environment.NewLine}");
             }

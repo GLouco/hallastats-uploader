@@ -53,7 +53,14 @@ static class OpponentCard
         return y - r.Y;
     }
 
-    public static string DisplayName(ScoutPlayer p) => string.IsNullOrWhiteSpace(p.Name) ? p.QueryName : p.Name!;
+    /// <summary>The player's name, or what was read from the loading screen when that matches nobody.</summary>
+    public static string DisplayName(ScoutPlayer p) =>
+        !p.Found ? string.IsNullOrWhiteSpace(p.QueryName) ? "Name not readable" : $"Unmatched: {p.QueryName}"
+        : string.IsNullOrWhiteSpace(p.Name) ? p.QueryName : p.Name!;
+
+    /// <summary>Why there are no stats for this opponent.</summary>
+    public static string UnmatchedNote(ScoutPlayer p) =>
+        string.IsNullOrWhiteSpace(p.QueryName) ? "The loading screen text could not be read" : "No player found with this name";
 
     static void DrawIdentity(Graphics g, ScoutPlayer p, RectangleF r, float right, float s)
     {
@@ -149,7 +156,7 @@ static class OpponentCard
             right = lx - 12f * s;
         }
         OverlayTheme.Text(g, DisplayName(p), OverlayTheme.F(Face.Semi, OverlayTheme.SizeTitle, s), OverlayTheme.TextPrimary, new RectangleF(x, r.Y + 6f * s, right - x, 25f * s));
-        OverlayTheme.Text(g, "New to HallaStats. Stats appear once this match is uploaded.", OverlayTheme.F(Face.Text, OverlayTheme.SizeSmall, s), OverlayTheme.TextMuted, new RectangleF(x, r.Y + 33f * s, r.Right - x, 20f * s));
+        OverlayTheme.Text(g, UnmatchedNote(p), OverlayTheme.F(Face.Text, OverlayTheme.SizeSmall, s), OverlayTheme.TextMuted, new RectangleF(x, r.Y + 33f * s, r.Right - x, 20f * s));
     }
 
     // ---- legends ----

@@ -34,7 +34,7 @@ static class NameOcr
 
     public static bool IsAvailable => Engine.Value != null;
 
-    public sealed record OcrTextLine(string Text, double Top, double Height);
+    public sealed record OcrTextLine(string Text, double Top, double Height, double Left);
 
     public static async Task<string> ReadRawTextAsync(Bitmap roi, float scale = 2.5f)
     {
@@ -58,46 +58,48 @@ static class NameOcr
             var txt = NormalizeSpaces(line.Text);
             if (string.IsNullOrWhiteSpace(txt)) continue;
             double top = line.Words.Count > 0 ? line.Words.Min(w => w.BoundingRect.Top) : 0;
-            double height = line.Words.Count > 0 ? line.Words.Max(w => w.BoundingRect.Height) : 0;
-            outLines.Add(new OcrTextLine(txt, top, height));
+            double left = line.Words.Count > 0 ? line.Words.Min(w => w.BoundingRect.Left) : 0;
+            double bottom = line.Words.Count > 0 ? line.Words.Max(w => w.BoundingRect.Bottom) : 0;
+            // back to pixels of the picture that came in: Preprocess enlarges it and adds a border
+            outLines.Add(new OcrTextLine(txt, (top - Pad) / scale, (bottom - top) / scale, (left - Pad) / scale));
         }
         outLines.Sort((a, b) => a.Top.CompareTo(b.Top));
         return outLines;
     }
 
     /// <summary>
-    /// Extracts both the Player IGN and top Legend Name from a single Brawlhalla loading-card header crop.
-    /// Brawlhalla's fixed order:
-    ///   1) Legend Name (top line, largest bold uppercase — e.g. BÖDVAR, CASPIAN, TEROS, THE ARBITER)
-    ///   2) Optional Title (e.g. "S32 Combat Master", "Touching Grass", "I Was There", "Magical")
-    ///   3) Player Name (IGN)
-    ///   4) Optional &lt;Clan&gt; line (wrapped in &lt;...&gt;, sometimes followed by account level badge)
+    /// Reads one card header (see CardReader for its rows). Every look prepares the picture a little differently: a letter that is
+    /// misread at one size is often right at another, so the looks do not all repeat the same mistake.
     /// </summary>
-    public static async Task<(string? PlayerName, string? LegendName, List<string> RawLines)> ExtractCardAsync(Bitmap cardHeaderRoi)
+    public static async Task<CardRead> ReadCardAsync(Bitmap header, int look)
     {
-        // Adaptive upscale targeting ~230px tall card header (sweet spot for Windows.Media.Ocr without over-magnifying JPEG blur)
-        var targetScale = Math.Clamp(230f / Math.Max(40, cardHeaderRoi.Height), 2.0f, 3.2f);
-        var lines = await ReadLinesAsync(cardHeaderRoi, scale: targetScale, invertRgb: true, softLuma: false);
-        var rawStrings = lines.Select(l => l.Text).ToList();
-        var (parsed, legend) = ParseCardLines(lines);
+        // about 230 px tall suits Windows.Media.Ocr best
+        var fit = Math.Clamp(230f / Math.Max(40, header.Height), 2.0f, 3.2f);
+        var nameRowHasText = NameRowHasText(header);
+        var (size, soft) = (look % 4) switch { 0 => (1f, false), 1 => (1.4f, false), 2 => (1.2f, true), _ => (1.2f, false) };
+        var read = CardReader.Read(ToCardLines(await ReadLinesAsync(header, fit * size, invertRgb: true, softLuma: soft), header), nameRowHasText);
+        if (read.Name != null) return read;
+        var other = CardReader.Read(ToCardLines(await ReadLinesAsync(header, fit * size, invertRgb: true, softLuma: !soft), header), nameRowHasText);
+        return other.Name != null || (read.Legend == null && other.Legend != null) ? other with { Legend = other.Legend ?? read.Legend } : read;
+    }
 
-        // Fallback pass: soft inverted luminance if RGB inversion missed a line
-        if (string.IsNullOrWhiteSpace(parsed) || lines.Count < 2)
-        {
-            var altLines = await ReadLinesAsync(cardHeaderRoi, scale: targetScale, invertRgb: true, softLuma: true);
-            var (altParsed, altLegend) = ParseCardLines(altLines);
-            if (!string.IsNullOrWhiteSpace(altParsed) && (string.IsNullOrWhiteSpace(parsed) || altParsed.Length > parsed.Length))
+    static List<CardLine> ToCardLines(List<OcrTextLine> lines, Bitmap header) =>
+        lines.Select(l => new CardLine(l.Text, (l.Top + l.Height / 2) / header.Height, l.Left / header.Width)).ToList();
+
+    /// <summary>Player names are always written in the same grey-blue. Finds that colour in the name row, also when nobody can read the letters.</summary>
+    public static bool NameRowHasText(Bitmap header)
+    {
+        int x0 = (int)(header.Width * 0.3), x1 = (int)(header.Width * 0.7);
+        int y0 = (int)(header.Height * CardReader.NameBandTop), y1 = (int)Math.Ceiling(header.Height * CardReader.NameBandBottom);
+        int total = 0, ink = 0;
+        for (var y = y0; y < y1; y++)
+            for (var x = x0; x < x1; x++)
             {
-                parsed = altParsed;
-                legend = !string.IsNullOrWhiteSpace(altLegend) ? altLegend : legend;
-                rawStrings = altLines.Select(l => l.Text).ToList();
+                var c = header.GetPixel(x, y);
+                total++;
+                if (c.B > 125 && c.B > c.R + 14 && c.G >= c.R) ink++;
             }
-            else if (string.IsNullOrWhiteSpace(legend) && !string.IsNullOrWhiteSpace(altLegend))
-            {
-                legend = altLegend;
-            }
-        }
-        return (parsed, legend, rawStrings);
+        return total > 0 && ink >= total * 0.015;
     }
 
     /// <summary>
@@ -128,75 +130,9 @@ static class NameOcr
         return outList;
     }
 
-    public static (string? PlayerName, string? LegendName) ParseCardLines(IReadOnlyList<OcrTextLine> lines)
-    {
-        if (lines.Count == 0) return (null, null);
-
-        // Clean stray decorative tokens and drop pure-number lines (e.g., level badge "290", "65")
-        var cleaned = new List<OcrTextLine>();
-        foreach (var l in lines)
-        {
-            var txt = CleanLine(l.Text);
-            if (string.IsNullOrWhiteSpace(txt)) continue;
-            if (Regex.IsMatch(txt, @"^\d{1,4}$")) continue;
-            cleaned.Add(l with { Text = txt });
-        }
-        if (cleaned.Count == 0) return (null, null);
-
-        // 1. Capture & drop the top Legend Name line (always first & largest bold uppercase in Brawlhalla card header)
-        string? legend = null;
-        var startIdx = 0;
-        if (cleaned.Count >= 2)
-        {
-            var top = cleaned[0].Text;
-            if (!LooksLikeClanLine(top))
-            {
-                // Legend names in Brawlhalla are rendered ALL-CAPS; require mostly uppercase/letters so a missed Legend line isn't confused with a Title
-                var letters = top.Count(char.IsLetter);
-                var uppers = top.Count(char.IsUpper);
-                if (letters >= 3 && (double)uppers / letters >= 0.65)
-                    legend = Regex.Replace(top, @"[^A-Za-zÀ-ÿ0-9 '\-]", "").Trim();
-            }
-            startIdx = 1;
-        }
-        var remaining = cleaned.Skip(startIdx).ToList();
-
-        // 2. Drop any <Clan> lines (wrapped in <...> or starting with < / ending with > plus optional level number)
-        var nonClan = remaining.Where(l => !LooksLikeClanLine(l.Text)).ToList();
-        if (nonClan.Count == 0) return (null, legend);
-
-        // 3. Because optional Title ALWAYS appears ABOVE the Player IGN, the LAST remaining line is the Player IGN!
-        var ign = nonClan[^1].Text;
-        ign = StripTrailingLevelBadge(ign);
-        ign = NormalizeSpaces(ign);
-        return (ign.Length >= 2 ? ign : null, string.IsNullOrWhiteSpace(legend) ? null : legend);
-    }
-
-    static bool LooksLikeClanLine(string text)
-    {
-        var t = text.Trim();
-        if (t.Contains('<') || t.Contains('>') || t.Contains('‹') || t.Contains('›') || t.Contains('«') || t.Contains('»'))
-            return true;
-        // Occasionally OCR reads "<Clan Name> 290" as "(Clan Name) 290" or "Clan Name> 290"
-        if (Regex.IsMatch(t, @"^[\(\[<].+[\)\]>](\s+\d{1,4})?$")) return true;
-        return false;
-    }
-
-    static string CleanLine(string raw)
-    {
-        var s = raw.Trim();
-        // Strip leading/trailing decorative glyphs that bleed from card frame wings/roses
-        s = s.Trim('|', '¦', '•', '·', '—', '–', '_');
-        return NormalizeSpaces(s);
-    }
-
-    static string StripTrailingLevelBadge(string text)
-    {
-        // Strip accidental trailing standalone clan/level artifact like "290" separated by space only if preceded by clan bracket
-        return Regex.Replace(text, @"\s*<[^>]*>.*$", "").Trim();
-    }
-
     static string NormalizeSpaces(string s) => Regex.Replace(s.Trim(), @"\s+", " ");
+
+    const int Pad = 20;
 
     /// <summary>
     /// Clean bicubic upscale + unclipped RGB/luminance inversion with white padding border.
@@ -204,7 +140,6 @@ static class NameOcr
     /// </summary>
     static Bitmap Preprocess(Bitmap src, float scale, bool invertRgb, bool softLuma)
     {
-        const int pad = 20;
         var sw = Math.Max(1, (int)Math.Round(src.Width * scale));
         var sh = Math.Max(1, (int)Math.Round(src.Height * scale));
 
@@ -257,11 +192,11 @@ static class NameOcr
             }
         }
 
-        var padded = new Bitmap(sw + pad * 2, sh + pad * 2, PixelFormat.Format32bppArgb);
+        var padded = new Bitmap(sw + Pad * 2, sh + Pad * 2, PixelFormat.Format32bppArgb);
         using (var g = Graphics.FromImage(padded))
         {
             g.Clear(invertRgb || softLuma ? Color.White : Color.FromArgb(12, 20, 62));
-            g.DrawImageUnscaled(scaled, pad, pad);
+            g.DrawImageUnscaled(scaled, Pad, Pad);
         }
         return padded;
     }
