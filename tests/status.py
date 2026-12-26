@@ -6,13 +6,13 @@
 Presses Settings, Test connection and Save like a user, and reads what the main window says. It runs with its own
 HALLASTATS_UPLOADER_HOME, so the installed app is left alone. The settings and main windows open for about half a minute.
 """
-import http.server, json, os, shutil, subprocess, sys, threading, time
+import hashlib, http.server, json, os, shutil, subprocess, sys, threading, time
 from pathlib import Path
 
 EXE, WORK = (Path(a).resolve() for a in sys.argv[1:3])
 assert EXE.exists() and (not WORK.exists() or not any(WORK.iterdir())), "needs an exe and an empty work folder"
 REPLAYS = WORK / "BrawlhallaReplays"
-GOOD, asked, failed = "hsu_good", [], 0
+GOOD, stored, failed = "hsu_good", {}, 0
 
 
 class Site(http.server.BaseHTTPRequestHandler):
@@ -20,7 +20,6 @@ class Site(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/api/uploader/me":
-            asked.append(self.path)
             ok = self.headers.get("authorization") == f"Bearer {GOOD}"
             code, kind, body = (200, "application/json", {"user": {"displayName": "TestPlayer"}, "profile": {"name": "TestPlayer", "rating": 1850}, "uploaded": 0}) if ok \
                 else (401, "application/json", {"error": "Token rejected"})
@@ -28,6 +27,29 @@ class Site(http.server.BaseHTTPRequestHandler):
         else: code, kind, body = 200, "text/html", b"<body style='background:#0b0f18'>"
         self.send_response(code); self.send_header("content-type", kind); self.send_header("content-length", str(len(body))); self.end_headers()
         self.wfile.write(body)
+
+
+    def body(self):
+        if "content-length" in self.headers: return self.rfile.read(int(self.headers["content-length"]))
+        out = b""  # the app sends its JSON in chunks
+        while size := int(self.rfile.readline(), 16): out += self.rfile.read(size); self.rfile.readline()
+        self.rfile.readline()
+        return out
+
+    def answer(self, body):
+        body = json.dumps(body).encode()
+        self.send_response(200); self.send_header("content-type", "application/json"); self.send_header("content-length", str(len(body))); self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        x = json.loads(self.body())
+        if self.path == "/api/uploader/preflight":
+            self.answer({"duplicates": [], "rejected": [], "uploads": [{"sha256": f["sha256"], "r2Key": f["filename"], "url": f"http://127.0.0.1:{self.server.server_address[1]}/put/{f['sha256']}"} for f in x["files"]]})
+        else: self.answer({"ok": hashlib.sha256(stored[x["sha256"]]).hexdigest() == x["sha256"], "queued": False})
+
+    def do_PUT(self):
+        stored[self.path.rsplit("/", 1)[1]] = self.body()
+        self.answer({})
 
 
 def ui(press=None, token=None):
@@ -61,23 +83,28 @@ def says(what, *texts, seconds=12):
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 REPLAYS.mkdir(parents=True); (WORK / "temp").mkdir()
+(REPLAYS / "old.replay").write_bytes(b"from before setup")
 (WORK / "config.json").write_text(json.dumps({"SiteUrl": f"http://127.0.0.1:{server.server_address[1]}", "ReplayFolder": str(REPLAYS), "AutoUpdate": False,
                                               "HudHotkey": "", "CodexHotkey": "", "ScoutHotkey": "", "AutoScoutEnabled": False}))
 app = subprocess.Popen([str(EXE), "--portable"], env={**os.environ, "HALLASTATS_UPLOADER_HOME": str(WORK), "TEMP": str(WORK / "temp"), "TMP": str(WORK / "temp")})
 try:
     says("before setup: not connected", "Not connected. New replays are not uploading", seconds=25)
-    check("Settings opens", "PRESSED" in ui("Settings"))
-    time.sleep(1)
+    ui("Settings")
+    says("Settings opens", "Upload token", "Test connection")
     ui("Test connection", token=GOOD)
     says("Test connection: connected, and says to press Save", "Connected as TestPlayer (1,850 Elo). Folder found. Press Save to start uploading.")
     check("nothing is saved by the test alone", "Not connected. New replays" in ui() and GOOD not in (WORK / "config.json").read_text())
     ui("Save")
     says("Save: confirmed, and the badge says it watches the folder", "Connected! Auto-uploader is active", "Watching replays folder. TestPlayer", str(REPLAYS))
+    (REPLAYS / "[11.02] SmallBrawlhaven.replay").write_bytes(b"a new match")
+    says("a new match uploads by itself", "Last upload: [11.02] SmallBrawlhaven", "Watching replays folder. TestPlayer", seconds=20)
+    check("whole and once, and the replay from before setup stays here", list(stored.values()) == [b"a new match"])
     shutil.rmtree(REPLAYS)
     says("folder gone: says so", "Replay folder not found. Pick your")
     REPLAYS.mkdir()
     says("folder back: watching again", "Watching replays folder. TestPlayer")
-    ui("Settings"); time.sleep(1)
+    ui("Settings")
+    says("Settings opens again", "Test connection")
     ui(token="hsu_wrong"); ui("Save")
     says("wrong token: not connected, with the reason", "Not connected. HallaStats didn", "Token rejected")
 finally:
