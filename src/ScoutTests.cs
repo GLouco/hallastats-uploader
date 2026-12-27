@@ -61,6 +61,13 @@ static class ScoutTests
         Case("a name of digits", "9 / KOJI / readable", true, L(.31, "KOJI"), L(.45, "Magical"), L(.59, "9"));
         Case("a name read as two pieces", "Big Sam / KOJI / readable", true, L(.31, "KOJI"), L(.60, "Sam", .5), L(.59, "Big", .3));
         Case("artwork above the legend is left out", "Sam / KOJI / readable", true, L(.05, "WWW"), L(.31, "KOJI"), L(.59, "Sam"));
+        // the ranked screen of 2026-12-27, read with crops for the casual one: only ends of lines were in the picture
+        Case("a piece of a title at the edge is no name", "- / - / readable", false, new CardLine("ter", .44, 0.001, .09));
+        Case("nor is it in the name row", "- / - / readable", false, new CardLine("ter", .58, 0.001, .09));
+        Case("a name that runs out of the crop is no name", "- / - / readable", false, new CardLine("Seo", .58, .82, .999), new CardLine("SHO", .37, .8, .999));
+        Check("a name in the middle is whole", !CardReader.Read([L(.31, "EREN"), new("GLouco", .59, .41, .59)], true).Partial);
+        Check("a lost first letter is noticed", CardReader.Read([L(.31, "EREN"), new("Louco", .59, .45, .59)], true).Partial);
+        Check("a lost last letter too", CardReader.Read([L(.31, "EREN"), new("GLouc", .59, .41, .55)], true).Partial);
         Case("nothing on the card yet", "- / - / readable", false);
     }
 
@@ -70,7 +77,7 @@ static class ScoutTests
         static CardVotes Of(params string?[] names)
         {
             var v = new CardVotes();
-            foreach (var n in names) v.Add(new CardRead(n, "KOJI", n == null, []));
+            foreach (var n in names) v.Add(new CardRead(n, "KOJI", n == null, ["KOJI @0.31"]));
             return v;
         }
         void Case(string what, CardVotes v, string? name, bool sure, bool settled) =>
@@ -78,6 +85,7 @@ static class ScoutTests
         Case("one bad look loses", Of("Dizz-yDolphin*4", "Dizz-yDolphin94", "Dizz-yDolphin94"), "Dizz-yDolphin94", true, false);
         Case("three looks alike are enough", Of("Sam", "Sam", "Sam"), "Sam", true, true);
         Case("a rival spelling asks for more looks", Of("Sam", "Sam", "Sam", "5am", "5am"), "Sam", true, false);
+        Case("different mistakes, one right spelling", Of("5am1", "5am1", "Sam1", "San1", "San1", "Sam1", "Sam1", "Sam1"), "Sam1", true, true);
         Case("half of a name fading in loses", Of("Set", "Set your", "Set your heart", "Set your heart"), "Set your heart", false, false);
         Case("all different: the one closest to the others, unsure", Of("Bur r", "Burger", "Burqer"), "Burger", false, false);
         Case("capitals do not split the vote", Of("sam", "Sam", "Sam"), "Sam", true, true);
@@ -85,6 +93,18 @@ static class ScoutTests
         Case("five looks without a name: unreadable", Of(null, null, null, null, null), null, false, true);
         Case("two noise readings against five looks without a name", Of("*HID", null, null, null, "*HID", null, null), null, true, false);
         Case("a late name still counts", Of(null, "Sam", "Sam", "Sam"), "Sam", true, true);
+        Case("a last _ that some looks miss", Of("BOOGEYMAN", "BOOGEYMAN_", "BOOGEYMAN"), "BOOGEYMAN_", true, true);
+        CardVotes Mixed(params (string Name, bool Partial)[] reads)
+        {
+            var v = new CardVotes();
+            foreach (var (n, p) in reads) v.Add(new CardRead(n, "EREN", false, [n], true, p));
+            return v;
+        }
+        Case("one whole name beats many with a letter missing", Mixed(("Louco", true), ("Louco", true), ("Louco", true), ("GLouco", false)), "GLouco", false, false);
+        Case("only pieces: used, but never sure or settled", Mixed(("Louco", true), ("Louco", true), ("Louco", true), ("Louco", true)), "Louco", false, false);
+        var empty = new CardVotes();
+        for (var i = 0; i < 8; i++) empty.Add(new CardRead(null, null, true, []));
+        Check("a card without any text keeps being looked at", !empty.Settled);
         var legend = new CardVotes();
         foreach (var l in new[] { "INGHUA", "QINGHUA", "QINGHUA" }) legend.Add(new CardRead("Sam", l, false, []));
         Check("the legend is voted on too", legend.Legend == "QINGHUA", legend.Legend);
@@ -94,7 +114,7 @@ static class ScoutTests
     // ---- whole screens through the real reader ----
     sealed record Card(string Legend, string? Title, string Name, string? Clan, Color? TitleColor = null);
 
-    static Bitmap Screen(Card[] cards, string header, Action<Graphics, int>? extra = null, int height = 1080)
+    static Bitmap Screen(Card[] cards, string header, Action<Graphics, int>? extra = null, int height = 1080, bool ranked = false)
     {
         const int w = 1920, h = 1080;
         var bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
@@ -104,7 +124,7 @@ static class ScoutTests
             g.Clear(Color.FromArgb(226, 196, 120));
             using (var navy = new SolidBrush(Color.FromArgb(4, 6, 48))) g.FillRectangle(navy, 0, 52, w, 54);
             Text(g, header, 26, FontStyle.Bold, Color.FromArgb(210, 235, 255), w / 2f, 80);
-            var rois = cards.Length == 2 ? VsDetector.Cards1v1 : VsDetector.Cards2v2;
+            var rois = cards.Length != 2 ? VsDetector.Cards2v2 : ranked ? VsDetector.CardsRanked1v1 : VsDetector.Cards1v1;
             for (var i = 0; i < cards.Length; i++)
             {
                 var (r, c) = (rois[i], cards[i]);
@@ -142,8 +162,8 @@ static class ScoutTests
         Check("Windows can read text on this PC", NameOcr.IsAvailable);
         if (!NameOcr.IsAvailable) return;
 
-        async Task<VsDetector.DetectionResult> Look(Func<int, Bitmap> frame, bool is2v2, int frames = 99, string? self = "TestPlayer") =>
-            await VsDetector.ScanCardsAsync(is2v2, "LOADING (test)", self, (r, look) =>
+        async Task<VsDetector.DetectionResult> Look(Func<int, Bitmap> frame, bool is2v2, int frames = 99, string? self = "TestPlayer", string header = "LOADING (test)") =>
+            await VsDetector.ScanCardsAsync(is2v2, header, self, (r, look) =>
             {
                 using var full = frame(look);
                 return ScreenCapture.CropFromBitmap(full, WindowMonitor.NormToPixels(new Rectangle(0, 0, full.Width, full.Height), r.X, r.Y, r.W, r.H));
@@ -172,6 +192,19 @@ static class ScoutTests
         Expect("one readable and one unreadable opponent", await Look(_ => Screen([me, mate, foreign, plain], head2), true), "(unreadable)/MORGWYN, Hollow Knight/ULGRIM");
         Expect("a header read without its 2V2", await Look(_ => Screen([me, mate, dolphin, plain], head2), false), "Sam-yDolphin94/TEROS, Hollow Knight/ULGRIM");
 
+        var boogey = new Card("GNASH", "Showtime", "BOOGEYMAN_", "<Some Clan>");
+        var king = new Card("VOLKOV", null, "KING SENTINO", null);
+        const string headR = "LOADING 1V1 STOCK - SMALL WASTELAND", misread = "LOADING IVI STOCK - SMALL WASTELAND";
+        using (var s = Screen([me, boogey], headR, ranked: true)) s.Save(Path.Combine(outDir, "ocr_ranked1v1.png"));
+        foreach (var h in new[] { 1080, 1440 })
+        {
+            var d = await Look(_ => Screen([me, boogey], headR, height: h, ranked: true), false, header: misread);
+            Check($"ranked 1v1 at {h}p", Show(d) is "BOOGEYMAN_/GNASH" or "BOOGEYMAN/GNASH", Show(d)); // Windows does not always see the last _
+            Expect($"ranked 1v1 at {h}p, no title", await Look(_ => Screen([me, king], headR, height: h, ranked: true), false, header: misread), "KING SENTINO/VOLKOV");
+        }
+        Expect("ranked 1v1 with a header that does not say so", await Look(_ => Screen([me, boogey], headR, ranked: true), false), "BOOGEYMAN_/GNASH");
+        Expect("casual 1v1 with a header that says ranked", await Look(_ => Screen([me, boogey], head1), false, header: misread), "BOOGEYMAN_/GNASH");
+
         var blank = new Card("", null, "", null);
         Expect("the same, with cards that fade in", await Look(look => look < 2 ? Screen([blank, blank, blank, blank], head2) : Screen([me, mate, dolphin, plain], head2), false), "Sam-yDolphin94/TEROS, Hollow Knight/ULGRIM");
 
@@ -190,7 +223,7 @@ static class ScoutTests
         // the text fades in: nothing at first
         var looks = 0;
         Expect("cards that fade in", await Look(look => { looks = look + 1; return look < 2 ? Screen([me with { Legend = "", Title = null, Name = "", Clan = null }, dolphin with { Legend = "", Title = null, Name = "", Clan = null }], head1) : Screen([me, dolphin], head1); }, false), "Sam-yDolphin94/TEROS");
-        Check($"it stops as soon as the name is settled ({looks} looks)", looks == 5, looks);
+        Check($"it stops as soon as the name is settled ({looks} looks)", looks is 5 or 6, looks); // two empty ones, three that agree, and one misread at most
         var brief = await Look(_ => Screen([me, dolphin], head1), false, frames: 1);
         Check("a loading screen seen once still gives a name, marked unsure", brief.Opponents is [{ Name: "Sam-yDolphin94", Sure: false }], Show(brief));
 

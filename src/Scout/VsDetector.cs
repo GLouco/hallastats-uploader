@@ -18,16 +18,27 @@ static class VsDetector
     public static readonly NormRect HeaderRoi = new(0.22f, 0.036f, 0.56f, 0.070f);
     public static readonly NormRect BottomStripRoi = new(0.14f, 0.935f, 0.72f, 0.045f);
 
+    // Each crop has the middle of its card in its own middle: CardReader tells by it whether a name was read whole.
     public static readonly NormRect[] Cards1v1 =
     [
-        new(0.326f, 0.228f, 0.146f, 0.112f), // Slot 0: Left player (local player)
-        new(0.528f, 0.228f, 0.146f, 0.112f), // Slot 1: Right player (opponent)
+        new(0.3244f, 0.228f, 0.146f, 0.112f), // Slot 0: Left player (local player)
+        new(0.5226f, 0.228f, 0.146f, 0.112f), // Slot 1: Right player (opponent)
+    ];
+
+    /// <summary>
+    /// Ranked 1v1 is a screen of its own: the same cards, twice as far apart, with the match history in between. Its middles are at
+    /// .298 and .701 of the picture, against .397 and .596 above.
+    /// </summary>
+    public static readonly NormRect[] CardsRanked1v1 =
+    [
+        new(0.225f, 0.228f, 0.146f, 0.112f),
+        new(0.628f, 0.228f, 0.146f, 0.112f),
     ];
 
     public static readonly NormRect[] Cards2v2 =
     [
-        new(0.102f, 0.268f, 0.152f, 0.112f), // Slot 0: Left-Outer (Team A)
-        new(0.272f, 0.268f, 0.152f, 0.112f), // Slot 1: Left-Inner (Team A)
+        new(0.0987f, 0.268f, 0.152f, 0.112f), // Slot 0: Left-Outer (Team A)
+        new(0.2693f, 0.268f, 0.152f, 0.112f), // Slot 1: Left-Inner (Team A)
         new(0.576f, 0.268f, 0.158f, 0.112f), // Slot 2: Right-Inner (Team B)
         new(0.746f, 0.268f, 0.160f, 0.112f), // Slot 3: Right-Outer (Team B)
     ];
@@ -125,8 +136,9 @@ static class VsDetector
         }
     }
 
-    const int MaxLooks = 7;
-    static readonly TimeSpan LooksDeadline = TimeSpan.FromSeconds(3), BetweenLooks = TimeSpan.FromMilliseconds(120);
+    // about 0.3 s per look: the looks cover the whole loading screen instead of its first second
+    const int MaxLooks = 9;
+    static readonly TimeSpan LooksDeadline = TimeSpan.FromSeconds(3), BetweenLooks = TimeSpan.FromMilliseconds(250);
 
     /// <summary>Reads the cards over several frames of the loading screen, for as long as it is there (see CardVotes).</summary>
     public static Task<DetectionResult> ScanCardsLiveAsync(Rectangle viewport16x9, bool is2v2, string headerText, string? selfName)
@@ -148,48 +160,59 @@ static class VsDetector
     /// <param name="hasFrame">Waits for the next look. False = the loading screen is gone: what was read so far has to do.</param>
     public static async Task<DetectionResult> ScanCardsAsync(bool is2v2, string headerText, string? selfName, Func<NormRect, int, Bitmap> grab, Func<int, Task<bool>> hasFrame)
     {
-        var rois = is2v2 ? Cards2v2 : Cards1v1;
+        // the header says which screen it is, but it can be misread: the legend names decide, they are in the middle of their card
+        NormRect[][] screens = is2v2 ? [Cards2v2] : IsRanked1v1Header(headerText) ? [CardsRanked1v1, Cards1v1, Cards2v2] : [Cards1v1, CardsRanked1v1, Cards2v2];
+        var rois = screens[0];
+        var located = screens.Length == 1;
         var half = rois.Length / 2;
         var votes = rois.Select(_ => new CardVotes()).ToArray();
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var looks = 0;
+        // any reading will do for yourself: a bad spelling must not put you among the opponents
+        int SelfCard() => Array.FindIndex(votes, v => NamesMatch(v.Name, selfName)) is var i and >= 0 ? i : Array.FindIndex(votes, v => v.Readings.Any(n => NamesMatch(n, selfName)));
         for (; looks < MaxLooks && (looks == 0 || clock.Elapsed < LooksDeadline); looks++)
         {
             var look = looks;
             if (!await hasFrame(look)) break;
-            if (!is2v2 && votes.All(v => v.Legend == null) && !await HasLegendAsync(Cards1v1, r => grab(r, look)) && await HasLegendAsync(Cards2v2, r => grab(r, look)))
+            if (!located)
             {
-                // the header was read without its "2V2": the cards themselves show which screen it is
-                is2v2 = true;
-                rois = Cards2v2;
-                half = rois.Length / 2;
-                votes = rois.Select(_ => new CardVotes()).ToArray();
+                foreach (var screen in screens)
+                {
+                    if (!await HasLegendAsync(screen, r => grab(r, look), look)) continue;
+                    located = true;
+                    if (screen == rois) break;
+                    rois = screen;
+                    is2v2 = screen == Cards2v2;
+                    half = rois.Length / 2;
+                    votes = rois.Select(_ => new CardVotes()).ToArray();
+                    break;
+                }
             }
             // once your own card is found, your side no longer needs reading
-            var self = Array.FindIndex(votes, v => NamesMatch(v.Name, selfName));
+            var self = SelfCard();
             for (var i = 0; i < rois.Length; i++)
             {
                 if (votes[i].Settled || (self >= 0 && i / half == self / half)) continue;
                 using var card = grab(rois[i], looks);
                 votes[i].Add(await NameOcr.ReadCardAsync(card, looks));
             }
-            self = Array.FindIndex(votes, v => NamesMatch(v.Name, selfName));
-            var other = self >= 0 && self < half ? 1 : self >= half ? 0 : 1;
-            if (votes.Where((_, i) => i / half == other).All(v => v.Settled)) { looks++; break; }
+            self = SelfCard();
+            // your own card not found yet: either side can be the opponent, so all cards have to be done
+            if (located && votes.Where((_, i) => self < 0 || i / half != self / half).All(v => v.Settled)) { looks++; break; }
         }
 
         var cards = votes.Select((v, i) => new CardScan(i, v.Name, v.Legend, v.Looks.SelectMany(l => l.Raw).ToList(), v.Seen, v.Sure)).ToList();
-        LogLooks(headerText, votes, looks, clock.ElapsedMilliseconds);
-        var opponents = PickOpponents(cards, is2v2, selfName);
+        LogLooks($"{headerText} [{(is2v2 ? "2v2" : rois == CardsRanked1v1 ? "ranked 1v1" : "1v1")} cards{(located ? "" : ", not found")}]", votes, looks, clock.ElapsedMilliseconds);
+        var opponents = PickOpponents(cards, is2v2, selfName, SelfCard());
         return new DetectionResult(true, is2v2, headerText, cards, opponents, opponents.Where(o => o.Name.Length > 0).Select(o => o.Name).ToList());
     }
 
-    static async Task<bool> HasLegendAsync(NormRect[] rois, Func<NormRect, Bitmap> grab)
+    static async Task<bool> HasLegendAsync(NormRect[] rois, Func<NormRect, Bitmap> grab, int look)
     {
         foreach (var r in rois)
         {
             using var card = grab(r);
-            if ((await NameOcr.ReadCardAsync(card, 0)).Legend != null) return true;
+            if ((await NameOcr.ReadCardAsync(card, look)).Centred) return true;
         }
         return false;
     }
@@ -240,24 +263,15 @@ static class VsDetector
         return true;
     }
 
-    static List<OpponentScan> PickOpponents(List<CardScan> cards, bool is2v2, string? selfName)
+    /// <summary>"LOADING 1V1 STOCK - ..." is ranked; the other 1v1 screens leave the 1V1 out. The 1s often come back as I or L.</summary>
+    static bool IsRanked1v1Header(string headerText) => System.Text.RegularExpressions.Regex.IsMatch(headerText, @"\b[1IL|]\s?V\s?[1IL|]\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    static List<OpponentScan> PickOpponents(List<CardScan> cards, bool is2v2, string? selfName, int selfCard)
     {
         var half = is2v2 ? 2 : 1;
-        var selfSide = -1; // 0 = left team, 1 = right team
+        var selfSide = selfCard < 0 ? -1 : selfCard / half; // 0 = left team, 1 = right team
 
-        if (!string.IsNullOrWhiteSpace(selfName))
-        {
-            for (var i = 0; i < cards.Count; i++)
-            {
-                if (NamesMatch(cards[i].PlayerName, selfName))
-                {
-                    selfSide = i < half ? 0 : 1;
-                    break;
-                }
-            }
-        }
-
-        // Brawlhalla always places the local player on the left side in live matchmaking
+        // ranked puts you on the left; casual matches can put you on the right
         var oppSide = selfSide == 1 ? 0 : 1;
         var start = oppSide == 0 ? 0 : half;
         var end = oppSide == 0 ? half : cards.Count;
@@ -267,7 +281,6 @@ static class VsDetector
         {
             var name = cards[i].PlayerName;
             if (!cards[i].Seen) continue;
-            if (!string.IsNullOrWhiteSpace(selfName) && NamesMatch(name, selfName)) continue;
             results.Add(new OpponentScan(name ?? "", cards[i].LegendName, cards[i].Sure || name == null));
         }
         return results;

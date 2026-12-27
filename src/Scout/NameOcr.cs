@@ -34,20 +34,26 @@ static class NameOcr
 
     public static bool IsAvailable => Engine.Value != null;
 
-    public sealed record OcrTextLine(string Text, double Top, double Height, double Left);
+    public sealed record OcrTextLine(string Text, double Top, double Height, double Left, double Right);
+
+    /// <summary>
+    /// How a picture is prepared: its colours inverted, a soft grey, or only what is as bright as the name colour. The last one takes
+    /// away the artwork behind the text: a legend's weapon can stick up behind the first letters of a name and swallow them.
+    /// </summary>
+    public enum Ink { Invert, Soft, Bright }
 
     public static async Task<string> ReadRawTextAsync(Bitmap roi, float scale = 2.5f)
     {
-        var lines = await ReadLinesAsync(roi, scale, invertRgb: true, softLuma: true);
+        var lines = await ReadLinesAsync(roi, scale, Ink.Soft);
         return string.Join(" ", lines.Select(l => l.Text)).Trim();
     }
 
-    public static async Task<List<OcrTextLine>> ReadLinesAsync(Bitmap roi, float scale = 3.0f, bool invertRgb = true, bool softLuma = false)
+    public static async Task<List<OcrTextLine>> ReadLinesAsync(Bitmap roi, float scale = 3.0f, Ink ink = Ink.Invert)
     {
         var eng = Engine.Value;
         if (eng == null) return new();
 
-        using var pre = Preprocess(roi, scale, invertRgb, softLuma);
+        using var pre = Preprocess(roi, scale, ink);
         using var soft = await ToSoftwareBitmapAsync(pre);
         if (soft == null) return new();
 
@@ -59,9 +65,10 @@ static class NameOcr
             if (string.IsNullOrWhiteSpace(txt)) continue;
             double top = line.Words.Count > 0 ? line.Words.Min(w => w.BoundingRect.Top) : 0;
             double left = line.Words.Count > 0 ? line.Words.Min(w => w.BoundingRect.Left) : 0;
+            double right = line.Words.Count > 0 ? line.Words.Max(w => w.BoundingRect.Right) : 0;
             double bottom = line.Words.Count > 0 ? line.Words.Max(w => w.BoundingRect.Bottom) : 0;
             // back to pixels of the picture that came in: Preprocess enlarges it and adds a border
-            outLines.Add(new OcrTextLine(txt, (top - Pad) / scale, (bottom - top) / scale, (left - Pad) / scale));
+            outLines.Add(new OcrTextLine(txt, (top - Pad) / scale, (bottom - top) / scale, (left - Pad) / scale, (right - Pad) / scale));
         }
         outLines.Sort((a, b) => a.Top.CompareTo(b.Top));
         return outLines;
@@ -76,15 +83,16 @@ static class NameOcr
         // about 230 px tall suits Windows.Media.Ocr best
         var fit = Math.Clamp(230f / Math.Max(40, header.Height), 2.0f, 3.2f);
         var nameRowHasText = NameRowHasText(header);
-        var (size, soft) = (look % 4) switch { 0 => (1f, false), 1 => (1.4f, false), 2 => (1.2f, true), _ => (1.2f, false) };
-        var read = CardReader.Read(ToCardLines(await ReadLinesAsync(header, fit * size, invertRgb: true, softLuma: soft), header), nameRowHasText);
-        if (read.Name != null) return read;
-        var other = CardReader.Read(ToCardLines(await ReadLinesAsync(header, fit * size, invertRgb: true, softLuma: !soft), header), nameRowHasText);
-        return other.Name != null || (read.Legend == null && other.Legend != null) ? other with { Legend = other.Legend ?? read.Legend } : read;
+        var (size, ink) = (look % 4) switch { 0 => (1f, Ink.Invert), 1 => (1.4f, Ink.Invert), 2 => (1.2f, Ink.Soft), _ => (1.2f, Ink.Invert) };
+        var read = CardReader.Read(ToCardLines(await ReadLinesAsync(header, fit * size, ink), header), nameRowHasText);
+        if (read.Name != null && !read.Partial) return read;
+        // no name, or a piece of one: a second opinion, without the artwork behind the text
+        var other = CardReader.Read(ToCardLines(await ReadLinesAsync(header, fit * (look % 2 == 0 ? 1.7f : 1.2f), Ink.Bright), header), nameRowHasText);
+        return (other.Name != null && (read.Name == null || !other.Partial)) || (read.Name == null && read.Legend == null && other.Legend != null) ? other with { Legend = other.Legend ?? read.Legend, Centred = other.Centred || read.Centred } : read;
     }
 
     static List<CardLine> ToCardLines(List<OcrTextLine> lines, Bitmap header) =>
-        lines.Select(l => new CardLine(l.Text, (l.Top + l.Height / 2) / header.Height, l.Left / header.Width)).ToList();
+        lines.Select(l => new CardLine(l.Text, (l.Top + l.Height / 2) / header.Height, l.Left / header.Width, l.Right / header.Width)).ToList();
 
     /// <summary>Player names are always written in the same grey-blue. Finds that colour in the name row, also when nobody can read the letters.</summary>
     public static bool NameRowHasText(Bitmap header)
@@ -132,13 +140,13 @@ static class NameOcr
 
     static string NormalizeSpaces(string s) => Regex.Replace(s.Trim(), @"\s+", " ");
 
-    const int Pad = 20;
+    const int Pad = 20, BrightFrom = 80, BrightFull = 200;
 
     /// <summary>
     /// Clean bicubic upscale + unclipped RGB/luminance inversion with white padding border.
     /// Preserves delicate anti-aliased lowercase strokes without thresholding or ringing artifacts.
     /// </summary>
-    static Bitmap Preprocess(Bitmap src, float scale, bool invertRgb, bool softLuma)
+    static Bitmap Preprocess(Bitmap src, float scale, Ink ink)
     {
         var sw = Math.Max(1, (int)Math.Round(src.Width * scale));
         var sh = Math.Max(1, (int)Math.Round(src.Height * scale));
@@ -152,7 +160,6 @@ static class NameOcr
             g.DrawImage(src, new Rectangle(0, 0, sw, sh));
         }
 
-        if (invertRgb || softLuma)
         {
             var rect = new Rectangle(0, 0, sw, sh);
             var data = scaled.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
@@ -167,7 +174,15 @@ static class NameOcr
                     var b = pixels[i];
                     var gVal = pixels[i + 1];
                     var r = pixels[i + 2];
-                    if (softLuma)
+                    if (ink == Ink.Bright)
+                    {
+                        // names are (125,150,190) and clans (120,50,190) on (2,3,44): the brightest channel tells text from what is behind it
+                        var v = (byte)(255 - Math.Clamp((Math.Max(r, Math.Max(gVal, b)) - BrightFrom) * 255 / (BrightFull - BrightFrom), 0, 255));
+                        pixels[i] = v;
+                        pixels[i + 1] = v;
+                        pixels[i + 2] = v;
+                    }
+                    else if (ink == Ink.Soft)
                     {
                         var luma = 0.299 * r + 0.587 * gVal + 0.114 * b;
                         var v = (byte)(255 - Math.Clamp((int)Math.Round((luma - 25.0) * 1.25), 0, 255));
@@ -195,7 +210,7 @@ static class NameOcr
         var padded = new Bitmap(sw + Pad * 2, sh + Pad * 2, PixelFormat.Format32bppArgb);
         using (var g = Graphics.FromImage(padded))
         {
-            g.Clear(invertRgb || softLuma ? Color.White : Color.FromArgb(12, 20, 62));
+            g.Clear(Color.White);
             g.DrawImageUnscaled(scaled, Pad, Pad);
         }
         return padded;
