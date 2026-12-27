@@ -43,6 +43,21 @@ static class VsDetector
         new(0.746f, 0.268f, 0.160f, 0.112f), // Slot 3: Right-Outer (Team B)
     ];
 
+    /// <summary>
+    /// 2v2 outside ranked (matchmaking and custom games) uses the casual screen: four cards side by side, as high as in 1v1. With teams
+    /// on, the game sorts them by team. Its two inner cards are exactly where casual 1v1 has its cards, so only the outer ones tell them apart.
+    /// </summary>
+    public static readonly NormRect[] CardsCasual2v2 =
+    [
+        new(0.1259f, 0.228f, 0.146f, 0.112f),
+        Cards1v1[0],
+        Cards1v1[1],
+        new(0.7211f, 0.228f, 0.146f, 0.112f),
+    ];
+
+    /// <summary>The cards whose legend name proves that this screen is the one shown.</summary>
+    static NormRect[] ProofOf(NormRect[] screen) => screen == CardsCasual2v2 ? [screen[0], screen[3]] : screen;
+
     public sealed record CardScan(int Slot, string? PlayerName, string? LegendName, List<string> RawLines, bool Seen = true, bool Sure = true);
     /// <summary>Name is empty when the card is there but its name could not be read. Sure = most looks at the card agreed on the name.</summary>
     public sealed record OpponentScan(string Name, string? Legend, bool Sure = true);
@@ -161,9 +176,11 @@ static class VsDetector
     public static async Task<DetectionResult> ScanCardsAsync(bool is2v2, string headerText, string? selfName, Func<NormRect, int, Bitmap> grab, Func<int, Task<bool>> hasFrame)
     {
         // the header says which screen it is, but it can be misread: the legend names decide, they are in the middle of their card
-        NormRect[][] screens = is2v2 ? [Cards2v2] : IsRanked1v1Header(headerText) ? [CardsRanked1v1, Cards1v1, Cards2v2] : [Cards1v1, CardsRanked1v1, Cards2v2];
-        var rois = screens[0];
-        var located = screens.Length == 1;
+        NormRect[][] screens = is2v2 ? [Cards2v2, CardsCasual2v2]
+            : IsRanked1v1Header(headerText) ? [CardsRanked1v1, CardsCasual2v2, Cards1v1, Cards2v2]
+            : [CardsCasual2v2, Cards1v1, CardsRanked1v1, Cards2v2];
+        var rois = is2v2 ? Cards2v2 : screens[0] == CardsRanked1v1 ? CardsRanked1v1 : Cards1v1;
+        var located = false;
         var half = rois.Length / 2;
         var votes = rois.Select(_ => new CardVotes()).ToArray();
         var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -174,15 +191,16 @@ static class VsDetector
         {
             var look = looks;
             if (!await hasFrame(look)) break;
-            if (!located)
+            // casual 1v1 stays in doubt for a few looks: it can be the middle of a 2v2 whose outer cards were not readable yet
+            if (!located || (rois == Cards1v1 && look < 3))
             {
-                foreach (var screen in screens)
+                foreach (var screen in located ? [CardsCasual2v2] : screens)
                 {
-                    if (!await HasLegendAsync(screen, r => grab(r, look), look)) continue;
+                    if (!await HasLegendAsync(ProofOf(screen), r => grab(r, look), look)) continue;
                     located = true;
                     if (screen == rois) break;
                     rois = screen;
-                    is2v2 = screen == Cards2v2;
+                    is2v2 = screen.Length == 4;
                     half = rois.Length / 2;
                     votes = rois.Select(_ => new CardVotes()).ToArray();
                     break;
@@ -202,7 +220,7 @@ static class VsDetector
         }
 
         var cards = votes.Select((v, i) => new CardScan(i, v.Name, v.Legend, v.Looks.SelectMany(l => l.Raw).ToList(), v.Seen, v.Sure)).ToList();
-        LogLooks($"{headerText} [{(is2v2 ? "2v2" : rois == CardsRanked1v1 ? "ranked 1v1" : "1v1")} cards{(located ? "" : ", not found")}]", votes, looks, clock.ElapsedMilliseconds);
+        LogLooks($"{headerText} [{(rois == CardsCasual2v2 ? "casual 2v2" : is2v2 ? "ranked 2v2" : rois == CardsRanked1v1 ? "ranked 1v1" : "casual 1v1")} cards{(located ? "" : ", not found")}]", votes, looks, clock.ElapsedMilliseconds);
         var opponents = PickOpponents(cards, is2v2, selfName, SelfCard());
         return new DetectionResult(true, is2v2, headerText, cards, opponents, opponents.Where(o => o.Name.Length > 0).Select(o => o.Name).ToList());
     }

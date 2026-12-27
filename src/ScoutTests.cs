@@ -114,7 +114,7 @@ static class ScoutTests
     // ---- whole screens through the real reader ----
     sealed record Card(string Legend, string? Title, string Name, string? Clan, Color? TitleColor = null);
 
-    static Bitmap Screen(Card[] cards, string header, Action<Graphics, int>? extra = null, int height = 1080, bool ranked = false)
+    static Bitmap Screen(Card[] cards, string header, Action<Graphics, int>? extra = null, int height = 1080, bool ranked = false, bool casual = false)
     {
         const int w = 1920, h = 1080;
         var bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
@@ -124,7 +124,7 @@ static class ScoutTests
             g.Clear(Color.FromArgb(226, 196, 120));
             using (var navy = new SolidBrush(Color.FromArgb(4, 6, 48))) g.FillRectangle(navy, 0, 52, w, 54);
             Text(g, header, 26, FontStyle.Bold, Color.FromArgb(210, 235, 255), w / 2f, 80);
-            var rois = cards.Length != 2 ? VsDetector.Cards2v2 : ranked ? VsDetector.CardsRanked1v1 : VsDetector.Cards1v1;
+            var rois = cards.Length != 2 ? (casual ? VsDetector.CardsCasual2v2 : VsDetector.Cards2v2) : ranked ? VsDetector.CardsRanked1v1 : VsDetector.Cards1v1;
             for (var i = 0; i < cards.Length; i++)
             {
                 var (r, c) = (rois[i], cards[i]);
@@ -206,6 +206,18 @@ static class ScoutTests
         Expect("casual 1v1 with a header that says ranked", await Look(_ => Screen([me, boogey], head1), false, header: misread), "BOOGEYMAN_/GNASH");
 
         var blank = new Card("", null, "", null);
+        const string headC = "LOADING STOCK - SMALL WASTELAND";
+        using (var s = Screen([me, mate, dolphin, plain], headC, casual: true)) s.Save(Path.Combine(outDir, "ocr_casual2v2.png"));
+        foreach (var h in new[] { 1080, 1440 })
+            foreach (var says2v2 in new[] { true, false })
+            {
+                var d = await Look(_ => Screen([me, mate, dolphin, plain], headC, height: h, casual: true), says2v2);
+                Check($"casual 2v2 at {h}p, header {(says2v2 ? "with" : "without")} 2V2", d.Is2v2 && d.OpponentNames is ["Sam-yDolphin94", "Hollow Knight"] && d.Opponents.Select(o => o.Legend).SequenceEqual(["TEROS", "ULGRIM"]), Show(d));
+            }
+        Expect("casual 2v2, you on an inner card on the right", await Look(_ => Screen([dolphin, plain, me, mate], headC, casual: true), false), "Sam-yDolphin94/TEROS, Hollow Knight/ULGRIM");
+        Expect("casual 2v2, outer cards a little later than the inner ones", await Look(look => Screen(look < 2 ? [blank, mate, dolphin, blank] : [me, mate, dolphin, plain], headC, casual: true), false), "Sam-yDolphin94/TEROS, Hollow Knight/ULGRIM");
+        Check("casual 1v1 is not taken for 2v2", !(await Look(_ => Screen([me, dolphin], head1), false)).Is2v2);
+        Check("ranked 1v1 is not taken for 2v2", !(await Look(_ => Screen([me, dolphin], headR, ranked: true), false)).Is2v2);
         Expect("the same, with cards that fade in", await Look(look => look < 2 ? Screen([blank, blank, blank, blank], head2) : Screen([me, mate, dolphin, plain], head2), false), "Sam-yDolphin94/TEROS, Hollow Knight/ULGRIM");
 
         // something passes over the end of the name in the first two looks
