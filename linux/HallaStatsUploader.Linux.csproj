@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Linux front end (GTK 3 window + tray icon). The watcher, uploader and settings are the same files as the Windows app. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>hallastats-uploader</AssemblyName>
+    <RootNamespace>HallaStatsUploader</RootNamespace>
+    <Version>0.2.0</Version>
+    <Product>HallaStats Replay Uploader</Product>
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <Authors>GLouco</Authors>
+    <Copyright>Copyright (c) 2026 GLouco. MIT License.</Copyright>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../src/Api.cs;../src/Config.cs;../src/Engine.cs" LinkBase="Shared" />
+    <EmbeddedResource Include="hallastats-uploader.png" LogicalName="app.png" />
+  </ItemGroup>
+</Project>
